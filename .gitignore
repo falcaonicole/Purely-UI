@@ -1,0 +1,29 @@
+
+# Dependencies
+node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# WXT generated files
+.wxt/
+.output/
+
+# Logs
+Logs.txt
+*.log
+npm-debug.log*
+
+# IDE
+.idea/
+
+# OS files
+.DS_Store
+
+# Test and coverage output
+coverage/
+
+# Build artifacts
+dist/

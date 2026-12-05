@@ -1,0 +1,10 @@
+{
+  "extName": {
+    "message": "Purely UI",
+    "description": "Extension display name"
+  },
+  "extDescription": {
+    "message": "Cross-browser extension built with WXT, TypeScript, React, Vite, and Zod.",
+    "description": "Extension description shown in store listings and extension manager"
+  }
+}

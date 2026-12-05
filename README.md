@@ -1,1 +1,1 @@
-# Purely-UI
+Purely's UI is a Web Extension for Google Chrome and Safari.

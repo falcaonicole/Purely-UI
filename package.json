@@ -1,0 +1,53 @@
+{
+  "name": "purely-ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-browser WebExtension (Chrome & Safari) built with WXT, TypeScript, React, Vite, and Zod.",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "dev:chrome": "wxt -b chrome",
+    "dev:safari": "wxt -b safari",
+    "build": "wxt build",
+    "build:chrome": "wxt build -b chrome",
+    "build:safari": "wxt build -b safari",
+    "safari:xcode": "bash scripts/build-safari.sh",
+    "zip": "wxt zip",
+    "zip:chrome": "wxt zip -b chrome",
+    "zip:safari": "wxt zip -b safari",
+    "postinstall": "wxt prepare",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.20.0",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@wxt-dev/module-react": "^1.2.2",
+    "eslint": "^9.20.0",
+    "eslint-config-prettier": "^10.0.1",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "eslint-plugin-react-refresh": "^0.4.19",
+    "globals": "^17.15.0",
+    "jsdom": "^26.0.0",
+    "prettier": "^3.5.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.24.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.4",
+    "wxt": "^0.21.5"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
