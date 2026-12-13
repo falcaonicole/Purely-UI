@@ -1,4 +1,3 @@
-import { getReadableText } from '@/lib/dom/text';
 import { createLogger } from '@/lib/logger';
 import {
   BlinkitProductPayloadSchema,
@@ -7,6 +6,7 @@ import {
 } from '@/schemas/blinkit';
 import { parseBlinkitDetailsContainer, type DuplicateKeyStrategy } from './parser';
 import { ensureBlinkitDetailsExpanded } from './section';
+import { extractBlinkitProductTitle } from './title';
 import { parseBlinkitProductUrl } from './url';
 
 const logger = createLogger('blinkit-extractor');
@@ -35,21 +35,6 @@ function buildFailure(
     error: { code, message, details },
     warnings,
   };
-}
-
-function extractProductTitle(root: Element): string | undefined {
-  const heading = root.querySelector('h1');
-  if (heading) {
-    const text = getReadableText(heading);
-    if (text) return text;
-  }
-
-  if (typeof document !== 'undefined' && document.title) {
-    const cleaned = document.title.trim();
-    if (cleaned) return cleaned;
-  }
-
-  return undefined;
 }
 
 /**
@@ -145,11 +130,17 @@ export async function extractBlinkitProduct(
       );
     }
 
+    const productName = extractBlinkitProductTitle(root, {
+      detailsContainer: sectionResult.container,
+      productSlug: urlInfo.productSlug,
+    });
+
     const payloadValidation = BlinkitProductPayloadSchema.safeParse({
       productId: urlInfo.productId,
       productSlug: urlInfo.productSlug,
       url: urlInfo.url,
-      productTitle: extractProductTitle(root),
+      productName,
+      productTitle: productName,
       attributes: parsedDetails.attributes,
       extractedAt: new Date().toISOString(),
     });
@@ -167,14 +158,24 @@ export async function extractBlinkitProduct(
     const durationMs = Math.max(0, Date.now() - startedAt);
     logger.info('Extracted Blinkit product attributes', {
       productId: urlInfo.productId,
+      productName: payloadValidation.data.productName,
       pairCount,
       durationMs,
       expandedSection: sectionResult.expandedSection,
       alreadyExpanded: sectionResult.alreadyExpanded,
     });
     logger.info(
-      'Extracted Blinkit attributes JSON:\n' +
-        JSON.stringify(payloadValidation.data.attributes, null, 2),
+      'Extracted Blinkit product JSON:\n' +
+        JSON.stringify(
+          {
+            ...(payloadValidation.data.productName
+              ? { productName: payloadValidation.data.productName }
+              : {}),
+            ...payloadValidation.data.attributes,
+          },
+          null,
+          2,
+        ),
     );
     logger.info(
       'Full Blinkit payload JSON:\n' + JSON.stringify(payloadValidation.data, null, 2),
@@ -204,4 +205,5 @@ export async function extractBlinkitProduct(
 export { isBlinkitProductUrl, parseBlinkitProductUrl } from './url';
 export { parseBlinkitDetailsContainer, type DuplicateKeyStrategy } from './parser';
 export { ensureBlinkitDetailsExpanded, findDetailsTrigger } from './section';
+export { extractBlinkitProductTitle, type ExtractBlinkitTitleOptions } from './title';
 export { BlinkitAutoExtractor, type BlinkitAutoExtractorOptions } from './autoRunner';

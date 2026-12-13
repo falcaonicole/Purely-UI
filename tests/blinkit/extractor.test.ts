@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { extractBlinkitProduct, parseBlinkitDetailsContainer } from '@/lib/extractors/blinkit';
+import { toBlinkitFlatJson } from '@/services/blinkitService';
 
 const SAMPLE_URL = 'https://blinkit.com/prn/crispy-potato-chips/prid/445566';
 
@@ -102,6 +103,84 @@ describe('extractBlinkitProduct', () => {
         Type: 'Chips',
         Unit: '50g',
       });
+    }
+  });
+
+  it('extracts productName from Blinkit tw-font-extrabold outerHTML without h1 and ignores chrome/recommendations', async () => {
+    document.body.innerHTML = `
+      <header>
+        <h1>Blinkit</h1>
+      </header>
+      <main>
+        <div role="button" data-pf="reset"><div class="tw-text-500 tw-font-extrabold">8 minutes</div></div>
+        <div class="tw-flex tw-w-full tw-gap-20 tw-align-top" tabindex="0" role="button" data-pf="reset" style="padding: 10px 12px 0px; background-color: rgb(255, 255, 255); border-top-right-radius: 12px;"><div class="tw-flex tw-flex-1 tw-flex-col tw-gap-2 tw-self-center" data-pf="reset"><div class="tw-text-500 tw-font-extrabold tw-line-clamp-50" data-pf="reset" style="color: var(--colors-black-700);">Slurrp Farm Chocolate Pancake Mix</div></div></div>
+        <section id="details-section">
+          <h2>Product Details</h2>
+          <div id="details-rows">
+            <div><div>Type</div><div>Pancake Mix</div></div>
+            <div><div>Weight</div><div>150 g</div></div>
+          </div>
+          <button type="button" aria-expanded="true">View less details</button>
+        </section>
+        <section>
+          <h2>Similar Products</h2>
+          <div role="button" data-pf="reset">
+            <div class="tw-text-500 tw-font-extrabold tw-line-clamp-50" data-pf="reset">Other Brand Pancake Mix</div>
+          </div>
+        </section>
+      </main>
+    `;
+
+    const result = await extractBlinkitProduct({
+      url: 'https://blinkit.com/prn/slurrp-farm-chocolate-pancake-mix/prid/556677',
+      root: document.body,
+      timeoutMs: 300,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.productName).toBe('Slurrp Farm Chocolate Pancake Mix');
+      expect(result.data.productTitle).toBe('Slurrp Farm Chocolate Pancake Mix');
+      expect(toBlinkitFlatJson(result.data)).toEqual({
+        productName: 'Slurrp Farm Chocolate Pancake Mix',
+        Type: 'Pancake Mix',
+        Weight: '150 g',
+      });
+    }
+  });
+
+  it('extracts productName paired with a Veg dietary icon sibling', async () => {
+    document.body.innerHTML = `
+      <main>
+        <div style="width: 100%; display: flex; align-items: flex-start; gap: 8px; padding-right: 12px;">
+          <div style="flex: 1 1 0%; min-width: 0px;">
+            <div data-pf="reset">
+              <div class="tw-flex tw-w-full tw-gap-20 tw-align-top" tabindex="0" role="button" data-pf="reset">
+                <div class="tw-flex tw-flex-1 tw-flex-col tw-gap-2 tw-self-center" data-pf="reset">
+                  <div class="tw-text-500 tw-font-extrabold tw-line-clamp-50" data-pf="reset">Bingo Mad Angles Achaari Masti Crisps / Chips</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <span role="img" aria-label="Veg" title="Veg"><span class="icon-food-icon tw-inline-flex" role="img" data-pf="reset"></span></span>
+        </div>
+        <section>
+          <div><div>Flavour</div><div>Achaari Masti</div></div>
+          <button type="button" aria-expanded="true">View less details</button>
+        </section>
+      </main>
+    `;
+
+    const result = await extractBlinkitProduct({
+      url: 'https://blinkit.com/prn/bingo-mad-angles-achaari-masti/prid/998877',
+      root: document.body,
+      timeoutMs: 300,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.productName).toBe('Bingo Mad Angles Achaari Masti Crisps / Chips');
+      expect(result.data.attributes).toEqual({ Flavour: 'Achaari Masti' });
     }
   });
 

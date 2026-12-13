@@ -2,6 +2,11 @@ import { storage } from '#imports';
 import { type z } from 'zod';
 import { createLogger } from './logger';
 import {
+  AmazonProductStoreSchema,
+  DEFAULT_AMAZON_STORE,
+  type AmazonProductStore,
+} from '@/schemas/amazon';
+import {
   BlinkitProductStoreSchema,
   DEFAULT_BLINKIT_STORE,
   type BlinkitProductStore,
@@ -16,6 +21,11 @@ import {
   WorkspaceStateSchema,
   type WorkspaceState,
 } from '@/schemas/workspace';
+import {
+  DEFAULT_ZEPTO_STORE,
+  ZeptoProductStoreSchema,
+  type ZeptoProductStore,
+} from '@/schemas/zepto';
 
 const logger = createLogger('storage');
 
@@ -94,7 +104,27 @@ export const blinkitStorage = createValidatedStorageItem(
   DEFAULT_BLINKIT_STORE,
 );
 
+export const zeptoStorage = createValidatedStorageItem(
+  'local:zepto_products_v1',
+  ZeptoProductStoreSchema,
+  DEFAULT_ZEPTO_STORE,
+);
+
+export const amazonStorage = createValidatedStorageItem(
+  'local:amazon_products_v1',
+  AmazonProductStoreSchema,
+  DEFAULT_AMAZON_STORE,
+);
+
 export type SettingsStorage = typeof settingsStorage;
 export type WorkspaceStorage = typeof workspaceStorage;
 export type BlinkitStorage = typeof blinkitStorage;
-export type { BlinkitProductStore, ExtensionSettings, WorkspaceState };
+export type ZeptoStorage = typeof zeptoStorage;
+export type AmazonStorage = typeof amazonStorage;
+export type {
+  AmazonProductStore,
+  BlinkitProductStore,
+  ExtensionSettings,
+  WorkspaceState,
+  ZeptoProductStore,
+};

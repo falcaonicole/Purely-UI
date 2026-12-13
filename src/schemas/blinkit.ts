@@ -20,6 +20,7 @@ export const BlinkitProductPayloadSchema = z.object({
   productId: NonEmptyStringSchema,
   productSlug: NonEmptyStringSchema,
   url: HttpUrlSchema,
+  productName: NonEmptyStringSchema.optional(),
   productTitle: NonEmptyStringSchema.optional(),
   attributes: BlinkitProductAttributesSchema,
   extractedAt: IsoTimestampSchema,

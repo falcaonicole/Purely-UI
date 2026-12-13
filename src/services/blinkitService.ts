@@ -3,6 +3,11 @@ import { blinkitStorage } from '@/lib/storage';
 import type { BlinkitExtractionSuccess, BlinkitProductPayload } from '@/schemas/blinkit';
 import type { MessageResponse } from '@/schemas/messages';
 import type { PageItem } from '@/schemas/workspace';
+import {
+  formatProductFastApiPayload,
+  toFlatProductJson,
+  type FastApiProductPayload,
+} from './productPayload';
 import { savePageItem } from './workspaceService';
 
 /**
@@ -22,22 +27,15 @@ export async function extractBlinkitProductFromTab(options?: {
  * Formats a Blinkit product payload as clean JSON-serializable data
  * suitable for FastAPI ingestion or workspace persistence.
  */
-export function toFastApiPayload(payload: BlinkitProductPayload): {
-  product_id: string;
-  product_slug: string;
-  url: string;
-  product_title?: string;
-  attributes: Record<string, string>;
-  extracted_at: string;
-} {
-  return {
-    product_id: payload.productId,
-    product_slug: payload.productSlug,
-    url: payload.url,
-    ...(payload.productTitle ? { product_title: payload.productTitle } : {}),
-    attributes: payload.attributes,
-    extracted_at: payload.extractedAt,
-  };
+export function toFastApiPayload(payload: BlinkitProductPayload): FastApiProductPayload {
+  return formatProductFastApiPayload(payload);
+}
+
+/**
+ * Formats a Blinkit product payload as a single flat JSON object (`productName` + all fields).
+ */
+export function toBlinkitFlatJson(payload: BlinkitProductPayload): Record<string, string> {
+  return toFlatProductJson(payload);
 }
 
 /**
@@ -47,9 +45,9 @@ export async function saveBlinkitProductToWorkspace(
   payload: BlinkitProductPayload,
 ): Promise<PageItem> {
   return savePageItem({
-    title: payload.productTitle ?? payload.productSlug,
+    title: payload.productName ?? payload.productTitle ?? payload.productSlug,
     url: payload.url,
-    notes: JSON.stringify(payload.attributes, null, 2),
+    notes: JSON.stringify(toFlatProductJson(payload), null, 2),
     tags: ['blinkit'],
   });
 }

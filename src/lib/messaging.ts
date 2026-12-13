@@ -31,6 +31,10 @@ export async function sendRuntimeMessage<TResponse = unknown>(
 ): Promise<MessageResponse<TResponse>> {
   const parsed = ExtensionMessageSchema.safeParse(message);
   if (!parsed.success) {
+    logger.warn('Outgoing message failed schema validation', {
+      message,
+      issues: parsed.error.issues,
+    });
     return createErrorResponse('VALIDATION_ERROR', 'Invalid outgoing message', parsed.error);
   }
 
@@ -58,6 +62,10 @@ export async function dispatchMessage(
 ): Promise<MessageResponse> {
   const parsed = ExtensionMessageSchema.safeParse(rawMessage);
   if (!parsed.success) {
+    logger.warn('Incoming message failed schema validation', {
+      rawMessage,
+      issues: parsed.error.issues,
+    });
     return createErrorResponse(
       'VALIDATION_ERROR',
       'Incoming message failed schema validation',

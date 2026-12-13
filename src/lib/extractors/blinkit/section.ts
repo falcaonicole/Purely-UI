@@ -200,19 +200,43 @@ export function resolveDetailsContainer(
     }
   }
 
-  // 3. Immediate next sibling (accordion header -> panel body)
-  const siblingCandidates = [trigger.nextElementSibling, trigger.parentElement?.nextElementSibling];
-  for (const sibling of siblingCandidates) {
-    if (!sibling || !isElementVisible(sibling)) continue;
-    const parsed = parseBlinkitDetailsContainer(sibling, { excludeElements: [trigger] });
+  // 3. Immediate next sibling of the trigger (accordion header -> panel body)
+  if (trigger.nextElementSibling && isElementVisible(trigger.nextElementSibling)) {
+    const parsed = parseBlinkitDetailsContainer(trigger.nextElementSibling, {
+      excludeElements: [trigger],
+    });
     if (parsed.rawPairCount > 0) {
-      return sibling;
+      return trigger.nextElementSibling;
     }
   }
 
-  // 4. Walk up ancestors from the trigger to find the tightest section holding pairs
-  let ancestor: Element | null = trigger.parentElement;
-  for (let depth = 0; depth < 6 && ancestor; depth += 1) {
+  // 4. Direct parent if trigger lives alongside the details list (avoid jumping out to sibling sections)
+  if (
+    trigger.parentElement &&
+    trigger.parentElement.tagName.toUpperCase() !== 'BODY' &&
+    trigger.parentElement.tagName.toUpperCase() !== 'HTML' &&
+    isElementVisible(trigger.parentElement)
+  ) {
+    const parsed = parseBlinkitDetailsContainer(trigger.parentElement, {
+      excludeElements: [trigger],
+    });
+    if (parsed.rawPairCount > 0) {
+      return trigger.parentElement;
+    }
+  }
+
+  // 5. Parent's next sibling (wrapped trigger header -> panel body)
+  const parentSibling = trigger.parentElement?.nextElementSibling;
+  if (parentSibling && isElementVisible(parentSibling)) {
+    const parsed = parseBlinkitDetailsContainer(parentSibling, { excludeElements: [trigger] });
+    if (parsed.rawPairCount > 0) {
+      return parentSibling;
+    }
+  }
+
+  // 6. Walk up remaining ancestors from the trigger to find the tightest section holding pairs
+  let ancestor: Element | null = trigger.parentElement?.parentElement ?? null;
+  for (let depth = 0; depth < 5 && ancestor; depth += 1) {
     const tag = ancestor.tagName.toUpperCase();
     if (tag === 'BODY' || tag === 'HTML') break;
 
