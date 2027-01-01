@@ -2,16 +2,136 @@
 
 Purely reads product labels from Blinkit, Zepto and Amazon India. The popup shows a product summary and ingredient analysis. Select an ingredient for its usage, risks, associated diseases, studies and last analysis date. Open **Workspace** for settings and saved pages. The side panel and dashboard let you search, annotate, pin, export and delete saved pages.
 
-## Local development
+## Set up on a new computer
 
-Use Node.js 22.13 or later. Run `npm ci` to install the locked dependencies and generate WXT types. Run `npm run postinstall` to refresh those types after adding an entry point or public script.
+### 1. Install the prerequisites
 
-The [analysis API](src/docs/api.md) defaults to `http://127.0.0.1:8000`. To use a different backend, set `VITE_API_BASE_URL` in `.env` and rebuild. Reload the extension after changing the backend so the browser picks up the new host permission.
+- Install [Git](https://git-scm.com/downloads) and make sure you have access to the GitHub repository.
+- Install [Node.js](https://nodejs.org/en/download) with npm. Node.js 24 is recommended. Node.js 22.x also works from 22.13.0 onward. A lint dependency excludes Node.js 23.
+- Install Google Chrome for the Chrome workflow, or use Safari on macOS. The build targets Chrome 120+ and Safari 16+.
 
-- `npm run dev:chrome` starts development mode.
-- `npm run build:chrome` creates `.output/chrome-mv3`. Load this folder as an unpacked extension in Chrome.
-- `npm run build:safari` creates `.output/safari-mv2`. Safari opens the workspace in a tab. The native Chrome side panel manifest entry is omitted.
-- `npm run safari:xcode` uses the Xcode converter on macOS. The converter can overwrite an existing generated project.
+Open a terminal or Windows PowerShell and check that all three commands print version numbers.
+
+```sh
+git --version
+node --version
+npm --version
+```
+
+### 2. Clone the extension
+
+Clone **`feature/dev_nicole`** to get the extension source and `package.json`.
+
+```sh
+git clone --branch feature/dev_nicole https://github.com/falcaonicole/Purely-UI.git
+cd Purely-UI
+```
+
+If you already cloned `main`, run `git fetch origin` and then `git switch feature/dev_nicole` inside `Purely-UI`. Run all remaining commands from this folder.
+
+### 3. Configure the analysis API
+
+Copy [`.env.example`](.env.example) to `.env` once using the command for your system.
+
+**macOS or Linux**
+
+```sh
+cp .env.example .env
+```
+
+**Windows PowerShell**
+
+```powershell
+Copy-Item .env.example .env
+```
+
+**Product capture and Workspace work without a backend.** Leave the defaults in place to try them. Ingredient reports require a separate service that implements the [analysis API](src/docs/api.md). This repository contains the extension only.
+
+- If the API runs on the new computer, start it separately and keep `VITE_API_BASE_URL="http://127.0.0.1:8000"` in `.env`.
+- If it runs elsewhere, set `VITE_API_BASE_URL` to the service's reachable base URL. Omit `/v1` because the extension adds it. The address `127.0.0.1` always refers to the computer running the browser.
+
+The extension registers its own client. Keep secrets out of `VITE_*` variables because they are bundled into the extension. After changing the API URL, restart development mode or rebuild, then reload the extension to update its host permission.
+
+### 4. Install dependencies
+
+```sh
+npm ci
+```
+
+This installs the versions in `package-lock.json` and runs `wxt prepare` automatically to generate types in `.wxt/`. You can now [run in Chrome](#run-in-chrome) or [run in Safari](#run-in-safari-on-macos).
+
+## Run in Chrome
+
+Choose one of the following workflows. Purely runs from the browser's **Extensions** menu under **yoursPurely**.
+
+### Development with live updates
+
+```sh
+npm run dev:chrome
+```
+
+Keep the terminal running. WXT starts a development server and tries to open Chrome with the extension loaded. If **yoursPurely** is missing, follow the manual loading steps below using `.output/chrome-mv3-dev`. Press `Ctrl+C` to stop the server.
+
+### Standalone build
+
+```sh
+npm run build:chrome
+```
+
+This creates `.output/chrome-mv3`. The build runs without a development server. After editing the code, repeat the build and click **Reload** on the extension at `chrome://extensions`.
+
+### Load the extension manually
+
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Click **Load unpacked** and select the folder containing `manifest.json` for your workflow. Use `.output/chrome-mv3` for the standalone build or `.output/chrome-mv3-dev` for development.
+3. Open Chrome's **Extensions** menu and pin **yoursPurely** for easy access. Refresh any product tabs that were already open.
+
+If `.output` is hidden in the folder picker, press `Cmd+Shift+.` on macOS or `Ctrl+H` on Linux. See [Chrome's local installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) for screenshots.
+
+## Run in Safari on macOS
+
+For a temporary installation, build the Safari extension first.
+
+```sh
+npm run build:safari
+```
+
+1. In **Safari → Settings → Advanced**, enable **Show features for web developers**.
+2. In **Settings → Developer**, choose **Add Temporary Extension**, follow the prompt and select `.output/safari-mv2`. Press `Cmd+Shift+.` to show hidden folders.
+3. In **Settings → Extensions**, enable **yoursPurely** and grant access to the storefront you want to test.
+
+If your Safari version lacks **Add Temporary Extension**, use the Xcode workflow below. Safari opens Workspace in a tab, so the WXT warning about omitting the side panel is expected.
+
+### Install through Xcode
+
+Install Xcode, open it once to finish setup and make sure its command line tools are available. **Back up any changes in `safari-xcode/` first.** The [conversion script](scripts/build-safari.sh) rebuilds the extension and can overwrite the generated project.
+
+```sh
+npm run safari:xcode
+open "safari-xcode/Purely UI/Purely UI.xcodeproj"
+```
+
+Select the macOS app scheme and choose **Product → Run**. Enable **yoursPurely** in **Safari → Settings → Extensions**. For unsigned local builds, follow [Apple's instructions for running a Safari web extension](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension).
+
+## Check your installation
+
+1. Open a packaged food product on [Blinkit](https://blinkit.com/), [Zepto](https://www.zepto.com/) or [Amazon India](https://www.amazon.in/). Wait for the product details to load.
+2. Click **yoursPurely** and expand the store's product details. Check that the name and label fields match the page. If capture hasn't started, select **Extract Now**.
+3. Open **Workspace → Dashboard** and confirm that the product was saved.
+4. If you configured the API, check for an ingredient report in the popup. If you see **Analysis unavailable**, check the API address and service, then select **Try again**.
+
+## Development commands
+
+| Command                                    | Purpose                                                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `npx wxt prepare` or `npm run postinstall` | Regenerate missing WXT types or refresh them after adding an entry point or public script. |
+| `npm run typecheck`                        | Check TypeScript without emitting files.                                                   |
+| `npm run lint`                             | Run ESLint.                                                                                |
+| `npm test`                                 | Run the test suite once.                                                                   |
+| `npm run test:watch`                       | Rerun tests as files change.                                                               |
+| `npm run dev:chrome`                       | Start Chrome development mode.                                                             |
+| `npm run build:chrome`                     | Build the standalone Chrome extension.                                                     |
+| `npm run build:safari`                     | Build the Safari extension.                                                                |
 
 ## Data flow and permissions
 
