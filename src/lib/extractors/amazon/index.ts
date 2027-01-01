@@ -82,14 +82,13 @@ export async function extractAmazonProduct(
   const warnings: string[] = [];
 
   try {
-    const targetUrl =
-      options.url ?? (typeof window !== 'undefined' ? window.location.href : '');
+    const targetUrl = options.url ?? (typeof window !== 'undefined' ? window.location.href : '');
 
-    logger.info('Starting Amazon India product extraction', { targetUrl });
+    logger.info('Starting Amazon India product extraction');
 
     const urlInfo = parseAmazonProductUrl(targetUrl);
     if (!urlInfo) {
-      logger.warn('URL is not an Amazon India product page', { targetUrl });
+      logger.warn('URL is not an Amazon India product page');
       return buildFailure(
         'INVALID_URL',
         'URL does not match https://www.amazon.in/<product-name>/dp/<ASIN>/ or /dp/<ASIN>',
@@ -97,11 +96,6 @@ export async function extractAmazonProduct(
         { url: targetUrl },
       );
     }
-
-    logger.info('Detected Amazon India product URL', {
-      asin: urlInfo.productId,
-      productSlug: urlInfo.productSlug,
-    });
 
     const root =
       options.root ??
@@ -193,25 +187,12 @@ export async function extractAmazonProduct(
     const durationMs = Math.max(0, Date.now() - startedAt);
     logger.info('Extracted Amazon India product details', {
       asin: urlInfo.productId,
-      productTitle: payloadValidation.data.productTitle,
       expandedSections: domReady.expandedSections,
       itemDetailsCount,
       importantInfoCount,
       pairCount,
       durationMs,
     });
-    logger.info(
-      'Extracted Amazon product JSON:\n' +
-        JSON.stringify(
-          {
-            productName: payloadValidation.data.productTitle,
-            ...payloadValidation.data.attributes,
-          },
-          null,
-          2,
-        ),
-    );
-
     return {
       ok: true,
       data: payloadValidation.data,

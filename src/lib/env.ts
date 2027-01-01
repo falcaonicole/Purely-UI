@@ -1,15 +1,18 @@
 import { z } from 'zod';
 import { LogLevelSchema } from '@/schemas/common';
+import { resolveApiBaseUrl } from './apiBaseUrl';
+
+const apiBaseUrl = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 const EnvSchema = z.object({
   VITE_APP_NAME: z.string().trim().min(1).default('Purely UI'),
-  VITE_API_BASE_URL: z.string().url().default('https://api.example.com'),
+  VITE_API_BASE_URL: z.string().url(),
   VITE_LOG_LEVEL: LogLevelSchema.default('info'),
 });
 
 const rawEnv = {
   VITE_APP_NAME: import.meta.env.VITE_APP_NAME,
-  VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL,
+  VITE_API_BASE_URL: apiBaseUrl,
   VITE_LOG_LEVEL: import.meta.env.VITE_LOG_LEVEL,
 };
 
@@ -19,7 +22,7 @@ export const env = parsed.success
   ? parsed.data
   : EnvSchema.parse({
       VITE_APP_NAME: 'Purely UI',
-      VITE_API_BASE_URL: 'https://api.example.com',
+      VITE_API_BASE_URL: apiBaseUrl,
       VITE_LOG_LEVEL: 'info',
     });
 

@@ -14,7 +14,7 @@ const TONE_STYLES: Record<BadgeTone, React.CSSProperties> = {
   },
   accent: {
     backgroundColor: 'var(--accent-soft)',
-    color: 'var(--accent)',
+    color: 'var(--action)',
   },
   success: {
     backgroundColor: 'var(--success-soft)',
@@ -32,9 +32,9 @@ export function Badge({ tone = 'neutral', children }: BadgeProps) {
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        padding: '2px 8px',
+        padding: '4px 8px',
         borderRadius: 999,
-        fontSize: 11,
+        fontSize: 12,
         fontWeight: 600,
         letterSpacing: '0.01em',
         ...TONE_STYLES[tone],

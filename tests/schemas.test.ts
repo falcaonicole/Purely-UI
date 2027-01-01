@@ -10,7 +10,7 @@ describe('ExtensionSettingsSchema', () => {
   it('produces valid default settings', () => {
     const parsed = ExtensionSettingsSchema.parse({});
     expect(parsed).toEqual(DEFAULT_SETTINGS);
-    expect(parsed.theme).toBe('system');
+    expect(parsed.theme).toBe('light');
     expect(parsed.schemaVersion).toBe(1);
   });
 

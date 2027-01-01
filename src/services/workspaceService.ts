@@ -1,11 +1,45 @@
-import { workspaceStorage } from '@/lib/storage';
+import { storage } from '#imports';
+import { parseAmazonProductUrl } from '@/lib/extractors/amazon/url';
+import { parseBlinkitProductUrl } from '@/lib/extractors/blinkit/url';
+import { parseZeptoProductUrl } from '@/lib/extractors/zepto/url';
+import {
+  analysisStorage,
+  amazonStorage,
+  blinkitStorage,
+  zeptoStorage,
+  workspaceStorage,
+  withStorageLock,
+} from '@/lib/storage';
 import {
   CreatePageItemInputSchema,
   UpdatePageItemInputSchema,
   type CreatePageItemInput,
   type PageItem,
   type UpdatePageItemInput,
+  type WorkspaceState,
 } from '@/schemas/workspace';
+import { toFlatProductJson, type ProductPayloadShape } from './productPayload';
+
+const stores = { amazon: amazonStorage, blinkit: blinkitStorage, zepto: zeptoStorage };
+type Product = NonNullable<PageItem['product']>;
+
+const parsers = {
+  amazon: parseAmazonProductUrl,
+  blinkit: parseBlinkitProductUrl,
+  zepto: parseZeptoProductUrl,
+};
+
+// Older workspace entries use a site tag and keep product JSON in notes.
+// Preserve those notes verbatim because the user may have edited them.
+function productIdentity(item: PageItem) {
+  if (item.product) return item.product;
+  for (const marketplace of ['amazon', 'blinkit', 'zepto'] as const) {
+    if (!item.tags.includes(marketplace)) continue;
+    const parsed = parsers[marketplace](item.url);
+    if (parsed) return { marketplace, productId: parsed.productId };
+  }
+  return null;
+}
 
 export async function listPageItems(): Promise<PageItem[]> {
   const state = await workspaceStorage.get();
@@ -15,79 +49,158 @@ export async function listPageItems(): Promise<PageItem[]> {
   });
 }
 
-export async function savePageItem(input: CreatePageItemInput): Promise<PageItem> {
-  const parsed = CreatePageItemInputSchema.parse(input);
+export function matchesPage(item: PageItem, search: string): boolean {
+  const query = search.trim().toLowerCase();
+  return (
+    !query ||
+    [item.title, item.url, item.notes, ...Object.entries(item.product?.fields ?? {}).flat()].some(
+      (text) => text.toLowerCase().includes(query),
+    )
+  );
+}
+
+function upsert(
+  state: WorkspaceState,
+  input: CreatePageItemInput,
+  product?: Product,
+  preserveNotes = false,
+): PageItem {
+  const marketplace =
+    product?.marketplace ??
+    (Object.keys(parsers) as Product['marketplace'][]).find((site) => parsers[site](input.url));
+  const productId =
+    product?.productId ?? (marketplace && parsers[marketplace](input.url)?.productId);
+  const existing =
+    state.items.find((item) => item.url === input.url) ??
+    (marketplace
+      ? state.items.find((item) => {
+          const identity = productIdentity(item);
+          return identity?.marketplace === marketplace && identity.productId === productId;
+        })
+      : undefined);
   const now = new Date().toISOString();
+  const tags = input.tags ?? existing?.tags ?? [];
+  const saved: PageItem = {
+    id: existing?.id ?? crypto.randomUUID(),
+    title: input.title,
+    url: input.url,
+    notes: (preserveNotes && existing?.notes) || (input.notes ?? existing?.notes ?? ''),
+    product: product ?? existing?.product,
+    tags:
+      product && !tags.includes(product.marketplace) && tags.length < 10
+        ? [...tags, product.marketplace]
+        : tags,
+    pinned: input.pinned ?? existing?.pinned ?? false,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  state.items = [saved, ...state.items.filter((item) => item.id !== saved.id)];
+  return saved;
+}
 
-  let savedItem!: PageItem;
-
-  await workspaceStorage.update((state) => {
-    const existing = state.items.find((item) => item.url === parsed.url);
-    if (existing) {
-      savedItem = {
-        ...existing,
-        title: parsed.title,
-        notes: parsed.notes ?? existing.notes,
-        tags: parsed.tags ?? existing.tags,
-        pinned: parsed.pinned ?? existing.pinned,
-        updatedAt: now,
-      };
-      return {
-        ...state,
-        items: state.items.map((item) => (item.id === existing.id ? savedItem : item)),
-      };
-    }
-
-    savedItem = {
-      id: crypto.randomUUID(),
-      title: parsed.title,
-      url: parsed.url,
-      notes: parsed.notes ?? '',
-      tags: parsed.tags ?? [],
-      pinned: parsed.pinned ?? false,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    return {
-      ...state,
-      items: [savedItem, ...state.items],
-    };
+export async function savePageItem(
+  input: CreatePageItemInput,
+  preserveNotes = false,
+): Promise<PageItem> {
+  const parsed = CreatePageItemInputSchema.parse(input);
+  return withStorageLock(async () => {
+    const state = await workspaceStorage.get();
+    const saved = upsert(state, parsed, undefined, preserveNotes);
+    await workspaceStorage.set(state);
+    return saved;
   });
+}
 
-  return savedItem;
+export async function recordProduct(
+  marketplace: Product['marketplace'],
+  payload: ProductPayloadShape,
+): Promise<void> {
+  const store = stores[marketplace];
+  const { productId, url } = payload;
+  const title = payload.productName ?? payload.productTitle ?? payload.productSlug;
+  await withStorageLock(async () => {
+    const [state, cache] = await Promise.all([workspaceStorage.get(), store.get()]);
+    upsert(
+      state,
+      { title: title.slice(0, 300), url },
+      {
+        marketplace,
+        productId,
+        fields: toFlatProductJson(payload),
+      },
+    );
+    // Validate both values before issuing a single local storage write.
+    await storage.setItems([
+      workspaceStorage.batchEntry(state),
+      store.batchEntry({
+        ...cache,
+        lastExtractedProductId: productId,
+        productsById: { ...cache.productsById, [productId]: payload },
+      }),
+    ]);
+  });
 }
 
 export async function updatePageItem(input: UpdatePageItemInput): Promise<PageItem | null> {
   const parsed = UpdatePageItemInputSchema.parse(input);
   let updatedItem: PageItem | null = null;
-
   await workspaceStorage.update((state) => {
-    const nextItems = state.items.map((item) => {
-      if (item.id !== parsed.id) return item;
-      updatedItem = {
-        ...item,
-        ...(parsed.title !== undefined ? { title: parsed.title } : {}),
-        ...(parsed.notes !== undefined ? { notes: parsed.notes } : {}),
-        ...(parsed.tags !== undefined ? { tags: parsed.tags } : {}),
-        ...(parsed.pinned !== undefined ? { pinned: parsed.pinned } : {}),
-        updatedAt: new Date().toISOString(),
-      };
-      return updatedItem;
-    });
-    return { ...state, items: nextItems };
+    const item = state.items.find((item) => item.id === parsed.id);
+    if (item) {
+      item.title = parsed.title ?? item.title;
+      item.notes = parsed.notes ?? item.notes;
+      item.tags = parsed.tags ?? item.tags;
+      item.pinned = parsed.pinned ?? item.pinned;
+      item.updatedAt = new Date().toISOString();
+      updatedItem = item;
+    }
+    return state;
   });
-
   return updatedItem;
 }
 
 export async function deletePageItem(id: string): Promise<void> {
-  await workspaceStorage.update((state) => ({
-    ...state,
-    items: state.items.filter((item) => item.id !== id),
-  }));
+  await withStorageLock(async () => {
+    const state = await workspaceStorage.get();
+    const item = state.items.find((item) => item.id === id);
+    if (!item) return;
+    const product = productIdentity(item);
+    state.items = state.items.filter((item) => item.id !== id);
+    const stillLinked =
+      product &&
+      state.items.some((other) => {
+        const identity = productIdentity(other);
+        return (
+          identity?.marketplace === product.marketplace && identity.productId === product.productId
+        );
+      });
+    if (!product || stillLinked) {
+      await workspaceStorage.set(state);
+      return;
+    }
+    const store = stores[product.marketplace];
+    const [cache, analyses] = await Promise.all([store.get(), analysisStorage.get()]);
+    delete cache.productsById[product.productId];
+    if (cache.lastExtractedProductId === product.productId) delete cache.lastExtractedProductId;
+    await storage.setItems([
+      workspaceStorage.batchEntry(state),
+      store.batchEntry(cache),
+      analysisStorage.batchEntry(
+        analyses.filter(
+          (entry) =>
+            entry.marketplace !== product.marketplace || entry.productId !== product.productId,
+        ),
+      ),
+    ]);
+  });
 }
 
 export async function clearPageItems(): Promise<void> {
-  await workspaceStorage.reset();
+  await withStorageLock(() =>
+    storage.setItems([
+      workspaceStorage.defaultEntry,
+      analysisStorage.defaultEntry,
+      ...Object.values(stores).map((store) => store.defaultEntry),
+    ]),
+  );
 }

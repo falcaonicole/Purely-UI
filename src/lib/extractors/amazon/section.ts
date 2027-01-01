@@ -81,7 +81,13 @@ export function extractAmazonProductTitle(root: Element): {
     }
   }
 
-  const h1Selectors = ['#title_feature_div h1', '#titleSection h1', '#centerCol h1', 'main h1', 'h1'];
+  const h1Selectors = [
+    '#title_feature_div h1',
+    '#titleSection h1',
+    '#centerCol h1',
+    'main h1',
+    'h1',
+  ];
   for (const selector of h1Selectors) {
     for (const el of Array.from(root.querySelectorAll(selector))) {
       if (!isElementVisible(el) || isInsideExcludedRegion(el)) continue;
@@ -102,9 +108,7 @@ export function extractAmazonProductTitle(root: Element): {
   }
 
   if (doc?.title?.trim()) {
-    const cleanedDocTitle = cleanAmazonText(
-      doc.title.replace(/\s*[:|-]\s*Amazon\.in.*$/i, ''),
-    );
+    const cleanedDocTitle = cleanAmazonText(doc.title.replace(/\s*[:|-]\s*Amazon\.in.*$/i, ''));
     if (cleanedDocTitle) {
       return { title: cleanedDocTitle, usedFallback: true };
     }
@@ -137,7 +141,8 @@ function findCollapsedExpanders(root: Element): HTMLElement[] {
       ),
     );
 
-    if (insideDetailsRegion || (label && EXPANDABLE_SECTION_PROMPT_RE.test(label))) {
+    const generic = /^(see|show) more$/i.test(label);
+    if (EXPANDABLE_SECTION_PROMPT_RE.test(label) && (!generic || insideDetailsRegion)) {
       if (!seen.has(el)) {
         seen.add(el);
         triggers.push(el);
@@ -190,7 +195,9 @@ async function expandTriggerAndWait(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const label = cleanAmazonText(getReadableText(trigger.querySelector('.a-expander-prompt') ?? trigger));
+  const label = cleanAmazonText(
+    getReadableText(trigger.querySelector('.a-expander-prompt') ?? trigger),
+  );
   logger.info('Expanding Amazon collapsible section', { label });
 
   triggerClick(trigger);
@@ -226,7 +233,6 @@ async function expandTriggerAndWait(
  * Technical Details, Detail Bullets, and expanded `Top highlights` / `Item details` containers).
  */
 export function collectAmazonDetailContainers(root: Element): Element[] {
-  const containers: Element[] = [];
   const seen = new Set<Element>();
 
   const addIfUnique = (el: Element | null) => {
@@ -241,7 +247,6 @@ export function collectAmazonDetailContainers(root: Element): Element[] {
       }
     }
     seen.add(el);
-    containers.push(el);
   };
 
   for (const selector of DETAIL_CONTAINER_SELECTORS) {
@@ -300,6 +305,8 @@ export async function prepareAmazonDomSections(options: {
   signal?: AbortSignal;
 }): Promise<AmazonDomReadyResult> {
   const { root, timeoutMs, signal } = options;
+  const deadline = Date.now() + timeoutMs;
+  const remaining = () => Math.max(0, deadline - Date.now());
 
   // 1. Wait for product title to render
   const titleWait = await waitForDomCondition(
@@ -335,6 +342,8 @@ export async function prepareAmazonDomSections(options: {
   let expandedSections = 0;
   const expanderTriggers = findCollapsedExpanders(root);
   for (const trigger of expanderTriggers) {
+    if (!remaining()) break;
+    if (!root.contains(trigger) || trigger.getAttribute('aria-expanded') !== 'false') continue;
     if (signal?.aborted) {
       return {
         status: 'aborted',
@@ -344,20 +353,20 @@ export async function prepareAmazonDomSections(options: {
         expanderTriggers,
       };
     }
-    const expanded = await expandTriggerAndWait(trigger, root, timeoutMs, signal);
+    const expanded = await expandTriggerAndWait(trigger, root, remaining(), signal);
     if (expanded) expandedSections += 1;
   }
 
   // 3. Activate unselected Item details / Measurements tabs if present
   const unselectedTabs = findUnselectedDetailTabs(root);
   for (const tab of unselectedTabs) {
-    if (signal?.aborted) break;
+    if (signal?.aborted || !remaining()) break;
     const tabLabel = cleanAmazonText(getReadableText(tab));
     logger.info('Activating Amazon detail tab', { tabLabel });
     triggerClick(tab);
     const tabRes = await waitForDomCondition(
       () => tab.getAttribute('aria-selected') === 'true' || tab.classList.contains('a-active'),
-      { root, timeoutMs: Math.min(timeoutMs, 2000), signal },
+      { root, timeoutMs: Math.min(remaining(), 2000), signal },
     );
     if (tabRes.status === 'matched') {
       expandedSections += 1;
@@ -367,13 +376,41 @@ export async function prepareAmazonDomSections(options: {
   // Re-check for any nested expanders revealed inside newly opened tabs
   const nestedExpanders = findCollapsedExpanders(root);
   for (const trigger of nestedExpanders) {
-    if (signal?.aborted) break;
-    const expanded = await expandTriggerAndWait(trigger, root, timeoutMs, signal);
+    if (expanderTriggers.includes(trigger)) continue;
+    if (signal?.aborted || !remaining()) break;
+    const expanded = await expandTriggerAndWait(trigger, root, remaining(), signal);
     if (expanded) expandedSections += 1;
   }
 
-  const detailContainers = collectAmazonDetailContainers(root);
-  const importantInfoContainer = findImportantInformationContainer(root);
+  // A title may hydrate well before any detail rows. Keep the same overall deadline.
+  const sections = () => {
+    const detailContainers = collectAmazonDetailContainers(root);
+    const importantInfoContainer = findImportantInformationContainer(root);
+    return { detailContainers, importantInfoContainer };
+  };
+  const ready = await waitForDomCondition(
+    () => {
+      const current = sections();
+      const hasInfo = current.importantInfoContainer?.querySelector('p, li, h4 + *, h3 + *');
+      const hasDetails = current.detailContainers.some(
+        (container) =>
+          container.querySelector('tr, dt, li, .a-expander-content') || getReadableText(container),
+      );
+      return hasInfo || hasDetails ? current : null;
+    },
+    { root, timeoutMs: remaining(), signal },
+  );
+  if (ready.status === 'aborted') {
+    return {
+      status: 'aborted',
+      expandedSections,
+      detailContainers: [],
+      importantInfoContainer: null,
+      expanderTriggers,
+    };
+  }
+  const { detailContainers, importantInfoContainer } =
+    ready.status === 'matched' ? ready.value : sections();
 
   return {
     status: 'ready',

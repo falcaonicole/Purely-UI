@@ -17,15 +17,17 @@ export interface ActiveTabSummary {
   windowId: number;
 }
 
-export async function getActiveTab(): Promise<ActiveTabSummary | null> {
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+export async function getActiveTab(sourceTabId?: number): Promise<ActiveTabSummary | null> {
+  const tab = sourceTabId
+    ? await browser.tabs.get(sourceTabId)
+    : (await browser.tabs.query({ active: true, currentWindow: true }))[0];
   if (!tab?.id || !tab.url) {
     return null;
   }
 
   return {
     id: tab.id,
-    title: tab.title ?? tab.url,
+    title: (tab.title?.trim() || tab.url).slice(0, 300),
     url: tab.url,
     favIconUrl: tab.favIconUrl,
     windowId: tab.windowId,

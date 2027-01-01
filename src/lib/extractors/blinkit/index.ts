@@ -49,14 +49,13 @@ export async function extractBlinkitProduct(
   const warnings: string[] = [];
 
   try {
-    const targetUrl =
-      options.url ?? (typeof window !== 'undefined' ? window.location.href : '');
+    const targetUrl = options.url ?? (typeof window !== 'undefined' ? window.location.href : '');
 
-    logger.info('Starting Blinkit product extraction', { targetUrl });
+    logger.info('Starting Blinkit product extraction');
 
     const urlInfo = parseBlinkitProductUrl(targetUrl);
     if (!urlInfo) {
-      logger.warn('URL is not a Blinkit product page', { targetUrl });
+      logger.warn('URL is not a Blinkit product page');
       return buildFailure(
         'INVALID_URL',
         'URL does not match https://blinkit.com/prn/{product-name}/prid/{product-id}',
@@ -64,11 +63,6 @@ export async function extractBlinkitProduct(
         { url: targetUrl },
       );
     }
-
-    logger.info('Detected Blinkit product URL', {
-      productId: urlInfo.productId,
-      productSlug: urlInfo.productSlug,
-    });
 
     const root =
       options.root ??
@@ -158,29 +152,11 @@ export async function extractBlinkitProduct(
     const durationMs = Math.max(0, Date.now() - startedAt);
     logger.info('Extracted Blinkit product attributes', {
       productId: urlInfo.productId,
-      productName: payloadValidation.data.productName,
       pairCount,
       durationMs,
       expandedSection: sectionResult.expandedSection,
       alreadyExpanded: sectionResult.alreadyExpanded,
     });
-    logger.info(
-      'Extracted Blinkit product JSON:\n' +
-        JSON.stringify(
-          {
-            ...(payloadValidation.data.productName
-              ? { productName: payloadValidation.data.productName }
-              : {}),
-            ...payloadValidation.data.attributes,
-          },
-          null,
-          2,
-        ),
-    );
-    logger.info(
-      'Full Blinkit payload JSON:\n' + JSON.stringify(payloadValidation.data, null, 2),
-    );
-
     return {
       ok: true,
       data: payloadValidation.data,

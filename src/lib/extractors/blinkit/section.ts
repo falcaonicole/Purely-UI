@@ -150,7 +150,9 @@ export function findDetailsTrigger(root: ParentNode): LocatedDetailsTrigger | nu
  * (e.g., when a product has few attributes and renders uncollapsed).
  */
 function findSemanticDetailsSection(root: ParentNode): Element | null {
-  for (const el of Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"], div, p, span'))) {
+  for (const el of Array.from(
+    root.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"], div, p, span'),
+  )) {
     if (!isElementVisible(el)) continue;
     const text = getReadableText(el);
     if (!text || text.length > 40) continue;
@@ -282,6 +284,7 @@ export async function ensureBlinkitDetailsExpanded(
   }
 
   const timeoutMs = options.timeoutMs ?? 5000;
+  const deadline = Date.now() + timeoutMs;
   logger.info('Searching for "View more details" section', { timeoutMs });
 
   // Step 1: Wait for either the "View more details" trigger or an uncollapsed details heading
@@ -355,10 +358,12 @@ export async function ensureBlinkitDetailsExpanded(
   const fallbackAnchor = existingContainer ?? trigger.element.parentElement;
 
   // Step 2: Expand the collapsed section
-  logger.info('Expanding collapsed details section via click', {
-    existingPairsBeforeClick: beforeCount,
-  });
-  triggerClick(trigger.element);
+  if (!trigger.isExpanded) {
+    logger.info('Expanding collapsed details section via click', {
+      existingPairsBeforeClick: beforeCount,
+    });
+    triggerClick(trigger.element);
+  }
 
   // Step 3: Observe DOM mutations until newly rendered pairs appear (or expanded pairs resolve)
   logger.info('Waiting via MutationObserver for dynamically rendered details', { timeoutMs });
@@ -366,7 +371,8 @@ export async function ensureBlinkitDetailsExpanded(
     () => {
       // Re-resolve trigger in case React replaced or removed the button node
       const located = findDetailsTrigger(root);
-      const currentTrigger = located?.element ?? (trigger.element.isConnected ? trigger.element : null);
+      const currentTrigger =
+        located?.element ?? (trigger.element.isConnected ? trigger.element : null);
       const container =
         (currentTrigger ? resolveDetailsContainer(currentTrigger, root) : null) ??
         (fallbackAnchor?.isConnected ? fallbackAnchor : null) ??
@@ -398,7 +404,7 @@ export async function ensureBlinkitDetailsExpanded(
 
       return null;
     },
-    { root, timeoutMs, signal: options.signal },
+    { root, timeoutMs: Math.max(0, deadline - Date.now()), signal: options.signal },
   );
 
   if (waitExpanded.status === 'aborted') {
@@ -431,7 +437,7 @@ export async function ensureBlinkitDetailsExpanded(
     status: 'ready',
     container: waitExpanded.value.container,
     trigger: waitExpanded.value.trigger,
-    expandedSection: true,
-    alreadyExpanded: false,
+    expandedSection: !trigger.isExpanded,
+    alreadyExpanded: trigger.isExpanded,
   };
 }

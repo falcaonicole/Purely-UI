@@ -1,0 +1,70 @@
+/* Chrome measures the popup at 25px before sizing its toolbar window.
+   Give the document an intrinsic width independent of that initial viewport. */
+body {
+  width: 440px;
+  max-width: 100%;
+}
+/* Let the document scroll once Chrome caps the available popup height. */
+html {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.popup-shell .masthead {
+  background: var(--bg-surface);
+  padding: 12px 20px;
+}
+.popup-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px;
+}
+.popup-shell h1 {
+  font-size: 26px;
+}
+.workspace-toggle {
+  border-color: var(--accent-hover);
+  background: var(--bg-surface);
+}
+.workspace-toggle[aria-expanded='true'] {
+  background: var(--accent-soft);
+}
+.explore {
+  padding: 4px 16px 16px;
+  text-align: center;
+}
+.explore .sprig {
+  width: 116px;
+  margin: auto auto 12px;
+}
+.explore h2 {
+  display: block;
+  font: 650 26px/1.2 var(--font-display);
+  margin: 8px auto 12px;
+}
+.status-card {
+  padding: 20px;
+}
+.status-card .button {
+  align-self: start;
+}
+.failure h2,
+.failure h2 svg {
+  color: var(--danger);
+}
+.failure h2 {
+  font-size: 20px;
+  font-weight: 800;
+}
+.source-fields {
+  padding: 0 4px;
+}
+@media (max-width: 359px) {
+  .popup-shell .masthead,
+  .popup-content {
+    padding: 12px;
+  }
+  .popup-shell .workspace-toggle {
+    padding-inline: 8px;
+  }
+}

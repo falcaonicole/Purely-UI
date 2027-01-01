@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
+import { extractZeptoProduct, parseZeptoHighlightsContainer } from '@/lib/extractors/zepto';
+import { listPageItems } from '@/services/workspaceService';
 import {
-  extractZeptoProduct,
-  parseZeptoHighlightsContainer,
-} from '@/lib/extractors/zepto';
-import { toZeptoFlatJson } from '@/services/zeptoService';
+  getStoredZeptoProduct,
+  recordExtractedZeptoProduct,
+  toZeptoFlatJson,
+} from '@/services/zeptoService';
 
 const SAMPLE_URL =
   'https://www.zepto.com/pn/bingo-mad-angles-achaari-masti-crisps-crunchy-tasty/pvid/28239b4b-a028-4ccb-b8dd-62de1006b208';
@@ -62,9 +64,7 @@ describe('extractZeptoProduct', () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.data.productId).toBe('28239b4b-a028-4ccb-b8dd-62de1006b208');
-      expect(result.data.productSlug).toBe(
-        'bingo-mad-angles-achaari-masti-crisps-crunchy-tasty',
-      );
+      expect(result.data.productSlug).toBe('bingo-mad-angles-achaari-masti-crisps-crunchy-tasty');
       expect(result.data.productTitle).toBe('Bingo! Mad Angles Achaari Masti Crisps');
       expect(result.data.highlights).toEqual({
         Brand: 'Bingo!',
@@ -187,6 +187,14 @@ describe('extractZeptoProduct', () => {
       expect('highlights' in flatJson).toBe(false);
       expect('information' in flatJson).toBe(false);
       expect(Object.keys(flatJson)).toHaveLength(25);
+
+      // The real label used to exceed the 2,000-character notes limit.
+      expect(JSON.stringify(flatJson, null, 2).length).toBeGreaterThan(2000);
+      await recordExtractedZeptoProduct(result);
+      expect(await getStoredZeptoProduct(result.data.productId)).toEqual(result.data);
+      const saved = (await listPageItems()).find((item) => item.url === result.data.url);
+      expect(saved?.product?.fields).toEqual(flatJson);
+      expect(saved?.notes).toBe('');
     }
   });
 

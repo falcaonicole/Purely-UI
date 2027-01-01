@@ -14,6 +14,13 @@ export const PageItemSchema = z.object({
   title: NonEmptyStringSchema.max(300),
   url: HttpUrlSchema,
   notes: z.string().max(2000).default(''),
+  product: z
+    .object({
+      marketplace: z.enum(['amazon', 'blinkit', 'zepto']),
+      productId: NonEmptyStringSchema,
+      fields: z.record(z.string(), z.string()),
+    })
+    .optional(),
   tags: z.array(NonEmptyStringSchema.max(32)).max(10).default([]),
   pinned: z.boolean().default(false),
   createdAt: IsoTimestampSchema,

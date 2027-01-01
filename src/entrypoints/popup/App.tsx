@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react';
+import { LabelFields } from '@/components/ProductFields';
 import { ExtensionHeader } from '@/components/ExtensionHeader';
+import { Icon } from '@/components/ui/Icon';
+import { AnalysisLoading, ProductOverview, Sprig } from '@/components/ProductOverview';
+import { watchStoredValue } from '@/hooks/watchStoredValue';
+import { useEffect, useState } from 'react';
+import { ProductAnalysis } from '@/components/ProductAnalysis';
+import type { TabAnalysis } from '@/schemas/analysis';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -11,472 +17,337 @@ import { getBrowserCapabilities } from '@/lib/browser/capabilities';
 import { parseAmazonProductUrl } from '@/lib/extractors/amazon/url';
 import { parseBlinkitProductUrl } from '@/lib/extractors/blinkit/url';
 import { parseZeptoProductUrl } from '@/lib/extractors/zepto/url';
-import { createLogger } from '@/lib/logger';
 import { sendRuntimeMessage } from '@/lib/messaging';
-import { amazonStorage, blinkitStorage, zeptoStorage } from '@/lib/storage';
-import type { AmazonProductPayload } from '@/schemas/amazon';
-import type { BlinkitProductPayload } from '@/schemas/blinkit';
-import type { ZeptoProductPayload } from '@/schemas/zepto';
-import {
-  extractAmazonProductFromTab,
-  getStoredAmazonProduct,
-  toAmazonFlatJson,
-} from '@/services/amazonService';
-import {
-  extractBlinkitProductFromTab,
-  getStoredBlinkitProduct,
-  toBlinkitFlatJson,
-} from '@/services/blinkitService';
-import {
-  extractZeptoProductFromTab,
-  getStoredZeptoProduct,
-  toZeptoFlatJson,
-} from '@/services/zeptoService';
+import { analysisStorage, amazonStorage, blinkitStorage, zeptoStorage } from '@/lib/storage';
+import { extractAmazonProductFromTab } from '@/services/amazonService';
+import { extractBlinkitProductFromTab } from '@/services/blinkitService';
+import { extractZeptoProductFromTab } from '@/services/zeptoService';
+import { toFlatProductJson, type ProductPayloadShape } from '@/services/productPayload';
 
-const logger = createLogger('popup');
+const sites = [
+  {
+    label: 'Blinkit',
+    marketplace: 'blinkit',
+    parse: parseBlinkitProductUrl,
+    store: blinkitStorage,
+    extract: extractBlinkitProductFromTab,
+  },
+  {
+    label: 'Zepto',
+    marketplace: 'zepto',
+    parse: parseZeptoProductUrl,
+    store: zeptoStorage,
+    extract: extractZeptoProductFromTab,
+  },
+  {
+    label: 'Amazon',
+    marketplace: 'amazon',
+    parse: parseAmazonProductUrl,
+    store: amazonStorage,
+    extract: extractAmazonProductFromTab,
+  },
+];
+
+function findProduct(url: string) {
+  for (const site of sites) {
+    const info = site.parse(url);
+    if (info) return { site, productId: info.productId };
+  }
+}
+
+function ProductCard({
+  site,
+  productId,
+  tabId,
+}: {
+  site: (typeof sites)[number];
+  productId: string;
+  tabId: number;
+}) {
+  const [product, setProduct] = useState<ProductPayloadShape | null>();
+  const [analysis, setAnalysis] = useState<TabAnalysis | null>();
+  const [extracting, setExtracting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const stopProduct = watchStoredValue<{ productsById: Record<string, ProductPayloadShape> }>(
+      site.store,
+      ({ productsById }) =>
+        setProduct(
+          Object.hasOwn(productsById, productId) ? (productsById[productId] ?? null) : null,
+        ),
+      () => {
+        setProduct(null);
+        setError('Could not read the cached product.');
+      },
+    );
+    const stopAnalysis = watchStoredValue(
+      analysisStorage,
+      (entries) =>
+        setAnalysis(
+          entries.find(
+            (entry) =>
+              entry.tabId === tabId &&
+              entry.marketplace === site.marketplace &&
+              entry.productId === productId,
+          ) ?? null,
+        ),
+      () => {
+        setAnalysis(null);
+        setError('Could not read the product analysis.');
+      },
+    );
+    return () => {
+      stopProduct();
+      stopAnalysis();
+    };
+  }, [tabId, site, productId]);
+
+  async function extract() {
+    if (extracting || pending) return;
+    setExtracting(true);
+    setError(null);
+    try {
+      const response = await site.extract({ tabId });
+      if (!response.ok) setError(response.error.message);
+      else if (response.data.data.productId === productId) setProduct(response.data.data);
+    } catch {
+      setError('Extraction failed. Refresh the page and try again.');
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  const name =
+    product?.productName ||
+    product?.productTitle ||
+    product?.productSlug ||
+    site.label + ' product';
+  const state = analysis?.state;
+  const pending = state?.status === 'pending' || state?.status === 'submitting';
+  const failed = state?.status === 'failed';
+  const retry = (
+    <Button disabled={extracting || pending} variant="primary" onClick={() => void extract()}>
+      {extracting ? (
+        'Extracting…'
+      ) : failed ? (
+        <>
+          <Icon name="retry" size={16} />
+          Try again
+        </>
+      ) : product ? (
+        'Re-extract Details'
+      ) : (
+        'Extract Now'
+      )}
+    </Button>
+  );
+
+  if (analysis === undefined || product === undefined) return <AnalysisLoading reading />;
+  return (
+    <>
+      {state?.status === 'complete' || state?.status === 'partial' ? (
+        <ProductAnalysis
+          key={analysis?.runId}
+          report={state}
+          fallbackName={name}
+          fields={product?.attributes}
+        />
+      ) : (
+        <>
+          <ProductOverview
+            fallbackName={name}
+            fields={product?.attributes}
+            report={failed ? state : undefined}
+          />
+          {pending ? (
+            <AnalysisLoading />
+          ) : (
+            <section
+              className={`card stack-sm status-card ${failed ? 'failure' : ''}`}
+              role={failed ? 'alert' : 'status'}
+            >
+              <h2>
+                {failed ? (
+                  <>
+                    <Icon name="alert" size={22} />
+                    Analysis unavailable
+                  </>
+                ) : (
+                  <>
+                    <Icon name="scan" />
+                    Product details
+                  </>
+                )}
+              </h2>
+              <p>
+                {failed
+                  ? 'We couldn’t get an analysis for this product. Try again in a moment.'
+                  : 'We read the label automatically. If analysis hasn’t started, you can extract the details here.'}
+              </p>
+              {retry}
+            </section>
+          )}
+        </>
+      )}
+      {error && <div role="alert">{error}</div>}
+      {product && (
+        <LabelFields fields={toFlatProductJson(product)} title={site.label + ' product details'}>
+          {analysis && !pending && !failed && retry}
+        </LabelFields>
+      )}
+    </>
+  );
+}
 
 export function App() {
-  const { settings, updateSettings } = useExtensionSettings();
-  const { tab, metadata, isScriptable, loading: tabLoading } = useActiveTab();
-  const { items, saveItem } = usePageItems();
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const { settings, updateSettings, loading, error: settingsError } = useExtensionSettings();
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const {
+    tab,
+    metadata,
+    isScriptable,
+    loading: tabLoading,
+  } = useActiveTab(workspaceOpen && !loading && settings.autoCaptureMetadata);
+  const { items, capturePage, error: workspaceError } = usePageItems();
+  const current = tab && findProduct(tab.url);
+  const [savedUrl, setSavedUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [extractingBlinkit, setExtractingBlinkit] = useState(false);
-  const [blinkitProduct, setBlinkitProduct] = useState<BlinkitProductPayload | null>(null);
-  const [blinkitError, setBlinkitError] = useState<string | null>(null);
-  const [extractingZepto, setExtractingZepto] = useState(false);
-  const [zeptoProduct, setZeptoProduct] = useState<ZeptoProductPayload | null>(null);
-  const [zeptoError, setZeptoError] = useState<string | null>(null);
-  const [extractingAmazon, setExtractingAmazon] = useState(false);
-  const [amazonProduct, setAmazonProduct] = useState<AmazonProductPayload | null>(null);
-  const [amazonError, setAmazonError] = useState<string | null>(null);
-
+  const [error, setError] = useState<string | null>(null);
+  const failure = error || settingsError || workspaceError;
   const capabilities = getBrowserCapabilities();
-  const blinkitUrlInfo = tab?.url ? parseBlinkitProductUrl(tab.url) : null;
-  const isBlinkitPage = Boolean(blinkitUrlInfo);
-  const zeptoUrlInfo = tab?.url ? parseZeptoProductUrl(tab.url) : null;
-  const isZeptoPage = Boolean(zeptoUrlInfo);
-  const amazonUrlInfo = tab?.url ? parseAmazonProductUrl(tab.url) : null;
-  const isAmazonPage = Boolean(amazonUrlInfo);
 
-  useEffect(() => {
-    const productId = blinkitUrlInfo?.productId;
-    if (!productId) {
-      setBlinkitProduct(null);
-      return;
-    }
-
-    let active = true;
-    void getStoredBlinkitProduct(productId).then((stored) => {
-      if (active && stored) {
-        setBlinkitProduct(stored);
-      }
-    });
-
-    const unwatch = blinkitStorage.watch((store) => {
-      const updated = store.productsById[productId];
-      if (active && updated) {
-        setBlinkitProduct(updated);
-      }
-    });
-
-    return () => {
-      active = false;
-      unwatch();
-    };
-  }, [blinkitUrlInfo?.productId]);
-
-  useEffect(() => {
-    const productId = zeptoUrlInfo?.productId;
-    if (!productId) {
-      setZeptoProduct(null);
-      return;
-    }
-
-    let active = true;
-    void getStoredZeptoProduct(productId).then((stored) => {
-      if (active && stored) {
-        setZeptoProduct(stored);
-      }
-    });
-
-    const unwatch = zeptoStorage.watch((store) => {
-      const updated = store.productsById[productId];
-      if (active && updated) {
-        setZeptoProduct(updated);
-      }
-    });
-
-    return () => {
-      active = false;
-      unwatch();
-    };
-  }, [zeptoUrlInfo?.productId]);
-
-  useEffect(() => {
-    const productId = amazonUrlInfo?.productId;
-    if (!productId) {
-      setAmazonProduct(null);
-      return;
-    }
-
-    let active = true;
-    void getStoredAmazonProduct(productId).then((stored) => {
-      if (active && stored) {
-        setAmazonProduct(stored);
-      }
-    });
-
-    const unwatch = amazonStorage.watch((store) => {
-      const updated = store.productsById[productId];
-      if (active && updated) {
-        setAmazonProduct(updated);
-      }
-    });
-
-    return () => {
-      active = false;
-      unwatch();
-    };
-  }, [amazonUrlInfo?.productId]);
-
-  async function handleCapturePage() {
+  async function save() {
     if (!tab || !isScriptable) return;
     setSaving(true);
-    setStatusMessage(null);
+    setSavedUrl(null);
+    setError(null);
     try {
-      await saveItem({
-        title: metadata?.title ?? tab.title,
-        url: metadata?.url ?? tab.url,
-        notes: metadata?.description ?? '',
-      });
-      setStatusMessage('Saved current page to workspace.');
-    } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : 'Failed to save page.');
+      if (
+        await capturePage({
+          title: metadata?.title ?? tab.title,
+          url: tab.url,
+          notes: metadata?.description,
+        })
+      ) {
+        setSavedUrl(tab.url);
+      }
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleOpenSidePanel() {
-    await sendRuntimeMessage({
-      type: 'OPEN_SIDEPANEL',
-      payload: tab ? { windowId: tab.windowId } : undefined,
-    });
-    window.close();
-  }
-
-  async function handleOpenDashboard() {
-    await sendRuntimeMessage({ type: 'OPEN_DASHBOARD' });
-    window.close();
-  }
-
-  async function handleExtractBlinkit() {
-    if (!tab || !isBlinkitPage) return;
-    setExtractingBlinkit(true);
-    setBlinkitError(null);
-    logger.info('Triggering Blinkit extraction from popup', { tabId: tab.id, url: tab.url });
-    try {
-      const res = await extractBlinkitProductFromTab({ tabId: tab.id });
-      if (!res.ok) {
-        logger.warn('Blinkit extraction returned error', res.error);
-        setBlinkitError(res.error.message);
-        return;
-      }
-      const flatJson = toBlinkitFlatJson(res.data.data);
-      logger.info('Extracted Blinkit JSON:\n' + JSON.stringify(flatJson, null, 2));
-      setBlinkitProduct(res.data.data);
-      setStatusMessage(
-        `Extracted ${res.data.meta.pairCount} Blinkit attributes and saved to workspace.`,
-      );
-    } catch (error) {
-      logger.error('Popup Blinkit extraction threw error', error);
-      setBlinkitError(error instanceof Error ? error.message : 'Blinkit extraction failed.');
-    } finally {
-      setExtractingBlinkit(false);
-    }
-  }
-
-  async function handleExtractZepto() {
-    if (!tab || !isZeptoPage) return;
-    setExtractingZepto(true);
-    setZeptoError(null);
-    logger.info('Triggering Zepto extraction from popup', { tabId: tab.id, url: tab.url });
-    try {
-      const res = await extractZeptoProductFromTab({ tabId: tab.id });
-      if (!res.ok) {
-        logger.warn('Zepto extraction returned error', res.error);
-        setZeptoError(res.error.message);
-        return;
-      }
-      const flatJson = toZeptoFlatJson(res.data.data);
-      logger.info('Extracted Zepto JSON:\n' + JSON.stringify(flatJson, null, 2));
-      setZeptoProduct(res.data.data);
-      setStatusMessage(
-        `Extracted ${res.data.meta.pairCount} Zepto highlights and saved to workspace.`,
-      );
-    } catch (error) {
-      logger.error('Popup Zepto extraction threw error', error);
-      setZeptoError(error instanceof Error ? error.message : 'Zepto extraction failed.');
-    } finally {
-      setExtractingZepto(false);
-    }
-  }
-
-  async function handleExtractAmazon() {
-    if (!tab || !isAmazonPage) return;
-    setExtractingAmazon(true);
-    setAmazonError(null);
-    logger.info('Triggering Amazon extraction from popup', { tabId: tab.id, url: tab.url });
-    try {
-      const res = await extractAmazonProductFromTab({ tabId: tab.id });
-      if (!res.ok) {
-        logger.warn('Amazon extraction returned error', res.error);
-        setAmazonError(res.error.message);
-        return;
-      }
-      const flatJson = toAmazonFlatJson(res.data.data);
-      logger.info('Extracted Amazon JSON:\n' + JSON.stringify(flatJson, null, 2));
-      setAmazonProduct(res.data.data);
-      setStatusMessage(
-        `Extracted ${res.data.meta.pairCount} Amazon attributes and saved to workspace.`,
-      );
-    } catch (error) {
-      logger.error('Popup Amazon extraction threw error', error);
-      setAmazonError(error instanceof Error ? error.message : 'Amazon extraction failed.');
-    } finally {
-      setExtractingAmazon(false);
-    }
+  async function open(type: 'OPEN_SIDEPANEL' | 'OPEN_DASHBOARD') {
+    const result = await sendRuntimeMessage(
+      type === 'OPEN_DASHBOARD' ? { type } : { type, payload: { windowId: tab?.windowId } },
+    );
+    if (result.ok) window.close();
+    else setError(result.error.message);
   }
 
   return (
     <main className="popup-shell">
-      <ExtensionHeader surface="Popup" />
-
-      <Card>
-        <div className="stack-sm">
-          <div className="row-between">
-            <span style={{ fontWeight: 600, fontSize: 13 }}>Active Page</span>
-            <Badge tone={isScriptable ? 'success' : 'neutral'}>
-              {tabLoading ? 'Checking...' : isScriptable ? 'Ready' : 'Restricted'}
-            </Badge>
-          </div>
-
-          {tab ? (
-            <div className="stack-xs" style={{ gap: 2 }}>
-              <div className="truncate" style={{ fontWeight: 500 }}>
-                {metadata?.title ?? tab.title}
-              </div>
-              <div className="muted truncate">{tab.url}</div>
-            </div>
+      <ExtensionHeader>
+        <Button
+          size="sm"
+          className="workspace-toggle"
+          aria-expanded={workspaceOpen}
+          aria-controls="workspace"
+          onClick={() => setWorkspaceOpen(!workspaceOpen)}
+        >
+          <Icon name={workspaceOpen ? 'back' : 'grid'} size={16} />
+          {workspaceOpen ? 'Back' : 'Workspace'}
+        </Button>
+      </ExtensionHeader>
+      <div className="popup-content">
+        {!workspaceOpen &&
+          (tabLoading && !tab ? (
+            <AnalysisLoading reading />
+          ) : current && tab ? (
+            <ProductCard
+              key={current.site.label + current.productId + ':' + tab.id}
+              site={current.site}
+              productId={current.productId}
+              tabId={tab.id}
+            />
           ) : (
-            <div className="muted">No active tab detected.</div>
-          )}
-
-          <Button
-            variant="primary"
-            disabled={!isScriptable || saving}
-            onClick={() => void handleCapturePage()}
-          >
-            {saving ? 'Saving...' : 'Save Current Page'}
-          </Button>
-
-          {statusMessage ? (
-            <div className="muted" style={{ color: 'var(--success)' }}>
-              {statusMessage}
-            </div>
-          ) : null}
-        </div>
-      </Card>
-
-      {isBlinkitPage ? (
-        <Card>
-          <div className="stack-sm">
-            <div className="row-between">
-              <span style={{ fontWeight: 600, fontSize: 13 }}>Blinkit Product Details</span>
-              <Badge tone={blinkitProduct ? 'success' : 'accent'}>
-                {blinkitProduct ? 'Auto-extracted' : 'Detecting'}
-              </Badge>
-            </div>
-            <Button
-              variant="secondary"
-              disabled={extractingBlinkit}
-              onClick={() => void handleExtractBlinkit()}
-            >
-              {extractingBlinkit
-                ? 'Re-extracting...'
-                : blinkitProduct
-                  ? 'Re-extract Details'
-                  : 'Extract Now'}
-            </Button>
-            {blinkitError ? (
-              <div className="muted" style={{ color: 'var(--danger)' }}>
-                {blinkitError}
+            <section className="explore">
+              <Sprig />
+              <div className="eyebrow">Food intelligence</div>
+              <h2>Explore a product</h2>
+              <p>
+                Open a product on Blinkit, Zepto or Amazon India to see its summary and ingredient
+                analysis.
+              </p>
+            </section>
+          ))}
+        <div id="workspace" className="stack-md" hidden={!workspaceOpen}>
+          <h1>Workspace</h1>
+          {failure && <div role="alert">{failure}</div>}
+          <Card>
+            <div className="stack-sm">
+              <div className="row-between">
+                <strong>Active page</strong>
+                <Badge tone={isScriptable ? 'success' : 'neutral'}>
+                  {tabLoading ? 'Checking…' : isScriptable ? 'Ready' : 'Restricted'}
+                </Badge>
               </div>
-            ) : null}
-            {blinkitProduct ? (
-              <div className="stack-xs">
-                {blinkitProduct.productName ?? blinkitProduct.productTitle ? (
-                  <div className="truncate" style={{ fontWeight: 500, fontSize: 12 }}>
-                    {blinkitProduct.productName ?? blinkitProduct.productTitle}
-                  </div>
-                ) : null}
-                <div className="muted">
-                  Extracted {Object.keys(blinkitProduct.attributes).length} fields (saved to
-                  workspace).
+              {tab ? (
+                <div className="stack-xs">
+                  <div className="truncate">{metadata?.title ?? tab.title}</div>
+                  <div className="muted truncate">{tab.url}</div>
                 </div>
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: 8,
-                    maxHeight: 160,
-                    overflow: 'auto',
-                    fontSize: 11,
-                    borderRadius: 'var(--radius-sm)',
-                    backgroundColor: 'var(--bg-subtle)',
-                  }}
-                >
-                  {JSON.stringify(toBlinkitFlatJson(blinkitProduct), null, 2)}
-                </pre>
-              </div>
-            ) : null}
+              ) : (
+                <div className="muted">No active tab detected.</div>
+              )}
+              <Button
+                variant="primary"
+                disabled={!isScriptable || saving}
+                onClick={() => void save()}
+              >
+                {saving ? 'Saving…' : 'Save current page'}
+              </Button>
+              {savedUrl === tab?.url && <div role="status">Saved current page to workspace.</div>}
+            </div>
+          </Card>
+
+          <Card>
+            <div className="stack-sm">
+              <Toggle
+                label="Auto-capture metadata"
+                description="Read title and meta description from active pages"
+                checked={settings.autoCaptureMetadata}
+                onChange={(checked) => void updateSettings({ autoCaptureMetadata: checked })}
+              />
+              <Toggle
+                label="Show page badge"
+                description="Display a yoursPurely indicator on product pages"
+                checked={settings.showPageBadge}
+                onChange={(checked) => void updateSettings({ showPageBadge: checked })}
+              />
+            </div>
+          </Card>
+          <div className="row-between" style={{ marginTop: 'auto', paddingTop: 4 }}>
+            <span className="muted">
+              {items.length} saved {items.length === 1 ? 'item' : 'items'}
+            </span>
+            <div className="row">
+              <Button
+                size="sm"
+                variant={settings.preferredSurface === 'sidepanel' ? 'primary' : 'secondary'}
+                onClick={() => void open('OPEN_SIDEPANEL')}
+              >
+                {capabilities.supportsSidePanel ? 'Side Panel' : 'Workspace Tab'}
+              </Button>
+              <Button
+                size="sm"
+                variant={settings.preferredSurface === 'dashboard' ? 'primary' : 'secondary'}
+                onClick={() => void open('OPEN_DASHBOARD')}
+              >
+                Dashboard
+              </Button>
+            </div>
           </div>
-        </Card>
-      ) : null}
-
-      {isZeptoPage ? (
-        <Card>
-          <div className="stack-sm">
-            <div className="row-between">
-              <span style={{ fontWeight: 600, fontSize: 13 }}>Zepto Product Details</span>
-              <Badge tone={zeptoProduct ? 'success' : 'accent'}>
-                {zeptoProduct ? 'Auto-extracted' : 'Detecting'}
-              </Badge>
-            </div>
-            <Button
-              variant="secondary"
-              disabled={extractingZepto}
-              onClick={() => void handleExtractZepto()}
-            >
-              {extractingZepto
-                ? 'Re-extracting...'
-                : zeptoProduct
-                  ? 'Re-extract Details'
-                  : 'Extract Now'}
-            </Button>
-            {zeptoError ? (
-              <div className="muted" style={{ color: 'var(--danger)' }}>
-                {zeptoError}
-              </div>
-            ) : null}
-            {zeptoProduct ? (
-              <div className="stack-xs">
-                <div className="truncate" style={{ fontWeight: 500, fontSize: 12 }}>
-                  {zeptoProduct.productTitle}
-                </div>
-                <div className="muted">
-                  Extracted {Object.keys(zeptoProduct.highlights).length} highlights &amp;{' '}
-                  {Object.keys(zeptoProduct.information).length} info fields (saved to workspace).
-                </div>
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: 8,
-                    maxHeight: 160,
-                    overflow: 'auto',
-                    fontSize: 11,
-                    borderRadius: 'var(--radius-sm)',
-                    backgroundColor: 'var(--bg-subtle)',
-                  }}
-                >
-                  {JSON.stringify(toZeptoFlatJson(zeptoProduct), null, 2)}
-                </pre>
-              </div>
-            ) : null}
-          </div>
-        </Card>
-      ) : null}
-
-      {isAmazonPage ? (
-        <Card>
-          <div className="stack-sm">
-            <div className="row-between">
-              <span style={{ fontWeight: 600, fontSize: 13 }}>Amazon Product Details</span>
-              <Badge tone={amazonProduct ? 'success' : 'accent'}>
-                {amazonProduct ? 'Auto-extracted' : 'Detecting'}
-              </Badge>
-            </div>
-            <Button
-              variant="secondary"
-              disabled={extractingAmazon}
-              onClick={() => void handleExtractAmazon()}
-            >
-              {extractingAmazon
-                ? 'Re-extracting...'
-                : amazonProduct
-                  ? 'Re-extract Details'
-                  : 'Extract Now'}
-            </Button>
-            {amazonError ? (
-              <div className="muted" style={{ color: 'var(--danger)' }}>
-                {amazonError}
-              </div>
-            ) : null}
-            {amazonProduct ? (
-              <div className="stack-xs">
-                <div className="truncate" style={{ fontWeight: 500, fontSize: 12 }}>
-                  {amazonProduct.productTitle}
-                </div>
-                <div className="muted">
-                  Extracted {Object.keys(amazonProduct.itemDetails).length} details &amp;{' '}
-                  {Object.keys(amazonProduct.importantInformation).length} info fields (saved to
-                  workspace).
-                </div>
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: 8,
-                    maxHeight: 160,
-                    overflow: 'auto',
-                    fontSize: 11,
-                    borderRadius: 'var(--radius-sm)',
-                    backgroundColor: 'var(--bg-subtle)',
-                  }}
-                >
-                  {JSON.stringify(toAmazonFlatJson(amazonProduct), null, 2)}
-                </pre>
-              </div>
-            ) : null}
-          </div>
-        </Card>
-      ) : null}
-
-      <Card>
-        <div className="stack-sm">
-          <Toggle
-            label="Auto-capture metadata"
-            description="Read title and meta description from active pages"
-            checked={settings.autoCaptureMetadata}
-            onChange={(checked) => void updateSettings({ autoCaptureMetadata: checked })}
-          />
-          <Toggle
-            label="Show page badge"
-            description="Display subtle indicator on supported pages"
-            checked={settings.showPageBadge}
-            onChange={(checked) => void updateSettings({ showPageBadge: checked })}
-          />
-        </div>
-      </Card>
-
-      <div className="row-between" style={{ marginTop: 'auto', paddingTop: 4 }}>
-        <span className="muted">{items.length} saved items</span>
-        <div className="row">
-          <Button size="sm" onClick={() => void handleOpenSidePanel()}>
-            {capabilities.supportsSidePanel ? 'Side Panel' : 'Workspace Tab'}
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => void handleOpenDashboard()}>
-            Dashboard
-          </Button>
         </div>
       </div>
     </main>

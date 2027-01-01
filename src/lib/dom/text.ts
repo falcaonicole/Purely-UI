@@ -17,11 +17,8 @@ export function isElementVisible(el: Element): boolean {
     return false;
   }
 
-  if ((el as HTMLElement).hidden || el.hasAttribute('hidden')) {
-    return false;
-  }
-
-  if (el.getAttribute('aria-hidden') === 'true') {
+  // querySelectorAll can return descendants of hidden accordion panels.
+  if (el.closest('[hidden], [aria-hidden="true"]')) {
     return false;
   }
 
@@ -32,6 +29,9 @@ export function isElementVisible(el: Element): boolean {
 
   if (typeof getComputedStyle === 'function') {
     try {
+      for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+        if (parent.style.display === 'none' || parent.style.visibility === 'hidden') return false;
+      }
       const computed = getComputedStyle(el);
       if (computed.display === 'none' || computed.visibility === 'hidden') {
         return false;

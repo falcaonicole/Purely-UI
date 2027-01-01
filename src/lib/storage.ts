@@ -1,5 +1,7 @@
 import { storage } from '#imports';
 import { type z } from 'zod';
+import { tabAnalysisSchema } from '@/schemas/analysis';
+import { env } from './env';
 import { createLogger } from './logger';
 import {
   AmazonProductStoreSchema,
@@ -29,11 +31,23 @@ import {
 
 const logger = createLogger('storage');
 
-/**
- * Creates a Zod-validated WXT storage wrapper so corrupted or stale
- * persisted data safely recovers to the schema's fallback value.
- */
-function createValidatedStorageItem<TSchema extends z.ZodTypeAny>(
+// Background, popup and dashboard share an extension origin. A per-context promise
+// queue alone cannot serialize read/modify/write operations across these contexts.
+let pending: Promise<void> = Promise.resolve();
+export async function withStorageLock<T>(operation: () => Promise<T>): Promise<T> {
+  if (globalThis.navigator?.locks) {
+    return await navigator.locks.request('purely-storage', operation);
+  }
+  // Older runtimes without Web Locks can still serialize writes within a context.
+  const next = pending.then(operation);
+  pending = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+export function createValidatedStorageItem<TSchema extends z.ZodTypeAny>(
   key: `local:${string}` | `session:${string}` | `sync:${string}` | `managed:${string}`,
   schema: TSchema,
   fallback: z.infer<TSchema>,
@@ -44,15 +58,18 @@ function createValidatedStorageItem<TSchema extends z.ZodTypeAny>(
 
   return {
     key,
+    batchEntry(value: unknown) {
+      return { key, value: schema.parse(value) };
+    },
+    defaultEntry: { key, value: fallback },
     async get(): Promise<z.infer<TSchema>> {
       const raw = await item.getValue();
       const parsed = schema.safeParse(raw);
       if (parsed.success) {
         return parsed.data;
       }
-      logger.warn(`Invalid stored payload for "${key}", resetting to fallback`, parsed.error);
-      await item.setValue(fallback);
-      return fallback;
+      // Leave damaged or newer-version data intact for recovery.
+      throw new Error(`Cannot read ${key}. Stored data was left unchanged.`);
     },
 
     async set(nextValue: z.infer<TSchema>): Promise<z.infer<TSchema>> {
@@ -64,9 +81,7 @@ function createValidatedStorageItem<TSchema extends z.ZodTypeAny>(
     async update(
       updater: (current: z.infer<TSchema>) => z.infer<TSchema>,
     ): Promise<z.infer<TSchema>> {
-      const current = await this.get();
-      const nextValue = updater(current);
-      return this.set(nextValue);
+      return withStorageLock(async () => this.set(updater(await this.get())));
     },
 
     watch(callback: (value: z.infer<TSchema>) => void): () => void {
@@ -81,10 +96,16 @@ function createValidatedStorageItem<TSchema extends z.ZodTypeAny>(
     },
 
     async reset(): Promise<void> {
-      await item.setValue(fallback);
+      await withStorageLock(() => item.setValue(fallback));
     },
   };
 }
+
+export const analysisStorage = createValidatedStorageItem(
+  `local:tab_analyses_v1:${env.VITE_API_BASE_URL}`,
+  tabAnalysisSchema.array(),
+  [],
+);
 
 export const settingsStorage = createValidatedStorageItem(
   'sync:extension_settings_v1',

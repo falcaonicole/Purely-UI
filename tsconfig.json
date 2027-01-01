@@ -13,6 +13,8 @@
     ".wxt/wxt.d.ts",
     "src/**/*.ts",
     "src/**/*.tsx",
+    "tests/**/*.ts",
+    "tests/**/*.tsx",
     "vitest.config.ts"
   ],
   "exclude": [

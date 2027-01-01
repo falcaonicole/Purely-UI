@@ -4,13 +4,19 @@ import { hasNativeSidePanel } from './capabilities';
 
 const logger = createLogger('navigation');
 
-async function focusOrOpenExtensionPage(path: '/dashboard.html' | '/sidepanel.html'): Promise<void> {
-  const targetUrl = browser.runtime.getURL(path);
-  const existingTabs = await browser.tabs.query({ url: targetUrl });
-  const existing = existingTabs[0];
+async function focusOrOpenExtensionPage(
+  path: '/dashboard.html' | '/sidepanel.html',
+  sourceTabId?: number,
+): Promise<void> {
+  const base = browser.runtime.getURL(path);
+  const targetUrl = sourceTabId ? base + '?sourceTabId=' + sourceTabId : base;
+  const existing = (await browser.tabs.query({})).find((tab) => tab.url?.split('?')[0] === base);
 
   if (existing?.id !== undefined) {
-    await browser.tabs.update(existing.id, { active: true });
+    await browser.tabs.update(existing.id, {
+      active: true,
+      ...(existing.url !== targetUrl ? { url: targetUrl } : {}),
+    });
     if (existing.windowId !== undefined) {
       await browser.windows.update(existing.windowId, { focused: true });
     }
@@ -40,7 +46,8 @@ export async function openSidePanel(windowId?: number): Promise<{ mode: 'native'
     return { mode: 'native' };
   }
 
-  await focusOrOpenExtensionPage('/sidepanel.html');
+  const [source] = await browser.tabs.query({ active: true, currentWindow: true });
+  await focusOrOpenExtensionPage('/sidepanel.html', source?.id);
   logger.debug('Opened Safari fallback sidepanel tab');
   return { mode: 'tab' };
 }

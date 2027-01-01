@@ -31,17 +31,12 @@ export async function sendRuntimeMessage<TResponse = unknown>(
 ): Promise<MessageResponse<TResponse>> {
   const parsed = ExtensionMessageSchema.safeParse(message);
   if (!parsed.success) {
-    logger.warn('Outgoing message failed schema validation', {
-      message,
-      issues: parsed.error.issues,
-    });
+    logger.warn('Outgoing message failed schema validation');
     return createErrorResponse('VALIDATION_ERROR', 'Invalid outgoing message', parsed.error);
   }
 
   try {
-    const response = (await browser.runtime.sendMessage(
-      parsed.data,
-    )) as MessageResponse<TResponse>;
+    const response = (await browser.runtime.sendMessage(parsed.data)) as MessageResponse<TResponse>;
     return response ?? createErrorResponse('INTERNAL_ERROR', 'No response from background');
   } catch (error) {
     logger.error('Runtime message failed', { type: parsed.data.type, error });
@@ -62,10 +57,7 @@ export async function dispatchMessage(
 ): Promise<MessageResponse> {
   const parsed = ExtensionMessageSchema.safeParse(rawMessage);
   if (!parsed.success) {
-    logger.warn('Incoming message failed schema validation', {
-      rawMessage,
-      issues: parsed.error.issues,
-    });
+    logger.warn('Incoming message failed schema validation');
     return createErrorResponse(
       'VALIDATION_ERROR',
       'Incoming message failed schema validation',
@@ -74,6 +66,13 @@ export async function dispatchMessage(
   }
 
   const message = parsed.data;
+  // A website content script only needs to report its own product captures.
+  if (
+    (sender.url ?? sender.tab?.url)?.match(/^https?:/i) &&
+    !message.type.endsWith('_PRODUCT_EXTRACTED')
+  ) {
+    return createErrorResponse('UNSUPPORTED_CONTEXT', 'This action requires an extension page.');
+  }
   const handler = handlers[message.type] as
     | ((
         msg: ExtensionMessage,

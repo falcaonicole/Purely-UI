@@ -122,10 +122,7 @@ export function extractZeptoProductTitle(
 
   // 4. Document/meta title fallback if <h1> is absent
   const doc = root.ownerDocument;
-  const ogTitle = doc
-    ?.querySelector('meta[property="og:title"]')
-    ?.getAttribute('content')
-    ?.trim();
+  const ogTitle = doc?.querySelector('meta[property="og:title"]')?.getAttribute('content')?.trim();
   if (ogTitle) {
     return { title: ogTitle, usedFallback: true };
   }
@@ -142,7 +139,9 @@ export function extractZeptoProductTitle(
  */
 function findSectionHeading(root: ParentNode, pattern: RegExp): HTMLElement | null {
   const candidates = Array.from(
-    root.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"], button, summary, p, span, div'),
+    root.querySelectorAll(
+      'h1, h2, h3, h4, h5, h6, [role="heading"], button, summary, p, span, div',
+    ),
   );
 
   let best: { element: HTMLElement; isSemanticHeading: boolean; depth: number } | null = null;
@@ -279,7 +278,10 @@ function findExpandTriggerForSection(
   }
 
   const interactiveHeading = heading.closest('button, [role="button"], summary, [aria-expanded]');
-  if (interactiveHeading instanceof HTMLElement && interactiveHeading.getAttribute('aria-expanded') === 'false') {
+  if (
+    interactiveHeading instanceof HTMLElement &&
+    interactiveHeading.getAttribute('aria-expanded') === 'false'
+  ) {
     return interactiveHeading;
   }
 
@@ -300,14 +302,16 @@ function findExpandTriggerForSection(
   }
 
   for (const scope of scopes) {
-    for (const el of Array.from(scope.querySelectorAll('button, [role="button"], a, [aria-expanded]'))) {
+    for (const el of Array.from(
+      scope.querySelectorAll('button, [role="button"], a, [aria-expanded]'),
+    )) {
       if (!(el instanceof HTMLElement) || !isElementVisible(el)) continue;
       const label = getReadableText(el);
       if (!label) continue;
       if (COLLAPSE_TRIGGER_RE.test(label) || el.getAttribute('aria-expanded') === 'true') {
         return null;
       }
-      if (EXPAND_TRIGGER_RE.test(label) || el.getAttribute('aria-expanded') === 'false') {
+      if (EXPAND_TRIGGER_RE.test(label)) {
         return el;
       }
     }
@@ -347,6 +351,8 @@ export async function ensureZeptoHighlightsReady(
   }
 
   const timeoutMs = options.timeoutMs ?? 5000;
+  const deadline = Date.now() + timeoutMs;
+  const remaining = () => Math.max(0, deadline - Date.now());
   logger.info('Searching for Zepto "Highlights", "Information", and product title', { timeoutMs });
 
   const locateResult = await waitForDomCondition(
@@ -408,7 +414,7 @@ export async function ensureZeptoHighlightsReady(
         }
         return null;
       },
-      { root, timeoutMs, signal: options.signal },
+      { root, timeoutMs: remaining(), signal: options.signal },
     );
 
     if (expandResult.status === 'aborted') {
@@ -443,7 +449,7 @@ export async function ensureZeptoHighlightsReady(
       const resolved = extractZeptoProductTitle(root, activeContainer);
       return resolved.title ? resolved : null;
     },
-    { root, timeoutMs: Math.min(timeoutMs, 2000), signal: options.signal },
+    { root, timeoutMs: Math.min(remaining(), 2000), signal: options.signal },
   );
 
   if (titleWait.status === 'aborted') {
@@ -456,9 +462,7 @@ export async function ensureZeptoHighlightsReady(
   }
 
   if (titleWait.value.usedFallback) {
-    logger.warn('Used fallback selector for Zepto product title because <h1> was unavailable', {
-      productTitle: titleWait.value.title,
-    });
+    logger.warn('Used fallback selector for Zepto product title because <h1> was unavailable');
   }
 
   // Resolve optional "Information" section (e.g. #productInformationL4)

@@ -44,10 +44,10 @@ export function parseBlinkitProductUrl(rawUrl: string): BlinkitProductUrlInfo | 
     productSlug = decodeURIComponent(rawSlug).trim();
     productId = decodeURIComponent(rawId).trim();
   } catch {
-    productSlug = rawSlug.trim();
-    productId = rawId.trim();
+    return null;
   }
 
+  if (productId === '__proto__' || /[/\\?#]/.test(productId)) return null;
   const validated = BlinkitProductUrlInfoSchema.safeParse({
     productSlug,
     productId,

@@ -1,10 +1,10 @@
 {
   "extName": {
-    "message": "Purely UI",
+    "message": "yoursPurely",
     "description": "Extension display name"
   },
   "extDescription": {
-    "message": "Cross-browser extension built with WXT, TypeScript, React, Vite, and Zod.",
+    "message": "Explore food labels, review ingredient assessments and save products to your workspace.",
     "description": "Extension description shown in store listings and extension manager"
   }
 }

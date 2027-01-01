@@ -1,4 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useWorkspaceReport } from '@/hooks/useWorkspaceReport';
+import { Icon } from '@/components/ui/Icon';
+import { ProductFields } from '@/components/ProductFields';
+import { matchesPage } from '@/services/workspaceService';
+import { useEffect, useMemo, useState } from 'react';
 import { ExtensionHeader } from '@/components/ExtensionHeader';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -8,18 +12,39 @@ import { useExtensionSettings } from '@/hooks/useExtensionSettings';
 import { usePageItems } from '@/hooks/usePageItems';
 import { getBrowserCapabilities } from '@/lib/browser/capabilities';
 import { sendRuntimeMessage } from '@/lib/messaging';
-import {
-  LogLevelSchema,
-  ThemeModeSchema,
-} from '@/schemas/common';
+import { LogLevelSchema, ThemeModeSchema } from '@/schemas/common';
 import { PreferredSurfaceSchema } from '@/schemas/settings';
-import { CreatePageItemInputSchema } from '@/schemas/workspace';
+import { CreatePageItemInputSchema, type PageItem } from '@/schemas/workspace';
 
 type DashboardTab = 'library' | 'settings' | 'diagnostics';
 
+// Keep typing responsive while a previous storage write is still in flight.
+function NotesEditor({ item, onSave }: { item: PageItem; onSave: (notes: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => {
+    if (draft === item.notes) setDraft(null);
+  }, [draft, item.notes]);
+  return (
+    <textarea
+      aria-label={`Notes for ${item.title}`}
+      maxLength={2000}
+      className="textarea"
+      rows={2}
+      value={draft ?? item.notes}
+      placeholder="Add notes..."
+      onChange={(event) => {
+        const value = event.target.value;
+        setDraft(value);
+        onSave(value);
+      }}
+    />
+  );
+}
+
 export function App() {
-  const { settings, updateSettings, resetSettings } = useExtensionSettings();
-  const { items, saveItem, updateItem, togglePin, removeItem, clearAll } = usePageItems();
+  const { error: settingsError, settings, updateSettings, resetSettings } = useExtensionSettings();
+  const { error, items, loading, saveItem, updateItem, togglePin, removeItem, clearAll } =
+    usePageItems();
 
   const [activeTab, setActiveTab] = useState<DashboardTab>('library');
   const [search, setSearch] = useState('');
@@ -31,16 +56,11 @@ export function App() {
 
   const capabilities = getBrowserCapabilities();
 
-  const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) =>
-        item.title.toLowerCase().includes(q) ||
-        item.url.toLowerCase().includes(q) ||
-        item.notes.toLowerCase().includes(q),
-    );
-  }, [items, search]);
+  const report = useWorkspaceReport(items);
+  const filteredItems = useMemo(
+    () => items.filter((item) => matchesPage(item, search)),
+    [items, search],
+  );
 
   async function handleAddManualItem(e: React.FormEvent) {
     e.preventDefault();
@@ -49,7 +69,7 @@ export function App() {
     const parsed = CreatePageItemInputSchema.safeParse({
       title: newTitle,
       url: newUrl,
-      notes: newNotes,
+      notes: newNotes || undefined,
     });
 
     if (!parsed.success) {
@@ -57,7 +77,7 @@ export function App() {
       return;
     }
 
-    await saveItem(parsed.data);
+    if (!(await saveItem(parsed.data))) return;
     setNewTitle('');
     setNewUrl('');
     setNewNotes('');
@@ -82,138 +102,191 @@ export function App() {
 
   return (
     <main className="dashboard-shell">
-      <div className="row-between">
-        <ExtensionHeader surface="Dashboard" />
+      <ExtensionHeader>
         <nav className="row" aria-label="Dashboard sections">
           <Button
             variant={activeTab === 'library' ? 'primary' : 'secondary'}
-            onClick={() => setActiveTab('library')}
+            aria-current={activeTab === 'library' ? 'page' : undefined}
+            onClick={() => {
+              report.close();
+              setActiveTab('library');
+            }}
           >
             Library ({items.length})
           </Button>
           <Button
             variant={activeTab === 'settings' ? 'primary' : 'secondary'}
-            onClick={() => setActiveTab('settings')}
+            aria-current={activeTab === 'settings' ? 'page' : undefined}
+            onClick={() => {
+              report.close();
+              setActiveTab('settings');
+            }}
           >
             Settings
           </Button>
           <Button
             variant={activeTab === 'diagnostics' ? 'primary' : 'secondary'}
-            onClick={() => setActiveTab('diagnostics')}
+            aria-current={activeTab === 'diagnostics' ? 'page' : undefined}
+            onClick={() => {
+              report.close();
+              setActiveTab('diagnostics');
+            }}
           >
             Diagnostics
           </Button>
         </nav>
-      </div>
+      </ExtensionHeader>
 
-      {activeTab === 'library' ? (
-        <div className="grid-2" style={{ alignItems: 'start' }}>
-          <Card>
-            <form className="stack-sm" onSubmit={(e) => void handleAddManualItem(e)}>
-              <strong style={{ fontSize: 15 }}>Add Workspace Entry</strong>
-              <input
-                className="input"
-                placeholder="Title"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-              />
-              <input
-                className="input"
-                placeholder="https://example.com"
-                value={newUrl}
-                onChange={(e) => setNewUrl(e.target.value)}
-              />
-              <textarea
-                className="textarea"
-                rows={3}
-                placeholder="Optional notes..."
-                value={newNotes}
-                onChange={(e) => setNewNotes(e.target.value)}
-              />
-              {formError ? (
-                <div style={{ color: 'var(--danger)', fontSize: 12 }}>{formError}</div>
-              ) : null}
-              <Button type="submit" variant="primary">
-                Save Entry
-              </Button>
-            </form>
-          </Card>
+      {(error || settingsError || report.error) && (
+        <div role="alert">{error || settingsError || report.error}</div>
+      )}
+      {activeTab === 'library'
+        ? report.view || (
+            <>
+              <div className="workspace-heading">
+                <div className="eyebrow">Workspace</div>
+                <h1>Saved pages</h1>
+              </div>
+              <div className="library-grid">
+                <div className="stack-sm">
+                  <div className="library-tools row-between">
+                    <label className="search">
+                      <Icon name="search" />
+                      <input
+                        className="input"
+                        type="search"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        aria-label="Search saved pages"
+                        placeholder="Search saved pages"
+                      />
+                    </label>
+                    <Button size="sm" onClick={handleExportJson} disabled={items.length === 0}>
+                      Export JSON
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => {
+                        if (window.confirm('Clear all workspace items and cached products?'))
+                          void clearAll();
+                      }}
+                      disabled={items.length === 0}
+                    >
+                      Clear
+                    </Button>
+                  </div>
 
-          <div className="stack-sm">
-            <div className="row-between">
-              <input
-                className="input"
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search saved pages..."
-              />
-              <Button size="sm" onClick={handleExportJson} disabled={items.length === 0}>
-                Export JSON
-              </Button>
-              <Button size="sm" variant="danger" onClick={() => void clearAll()} disabled={items.length === 0}>
-                Clear
-              </Button>
-            </div>
-
-            {filteredItems.length === 0 ? (
-              <Card>
-                <div className="muted">No workspace items found.</div>
-              </Card>
-            ) : (
-              filteredItems.map((item) => (
-                <Card key={item.id}>
-                  <div className="stack-xs">
-                    <div className="row-between">
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{
-                          fontWeight: 600,
-                          color: 'var(--text-primary)',
-                          textDecoration: 'none',
-                        }}
-                      >
-                        {item.title}
-                      </a>
-                      {item.pinned ? <Badge tone="accent">Pinned</Badge> : null}
+                  {loading ? (
+                    <div className="card skeleton" role="status" aria-label="Loading pages">
+                      <span />
+                      <span />
                     </div>
-                    <div className="muted truncate">{item.url}</div>
+                  ) : filteredItems.length === 0 ? (
+                    <Card className="empty-library">
+                      <Icon name="bookmark" size={28} />
+                      <h2>{items.length ? 'No matching pages' : 'Your library is empty'}</h2>
+                      <p>
+                        {items.length
+                          ? 'Try a different search.'
+                          : 'Open a product on Blinkit, Zepto or Amazon India, or add a page here.'}
+                      </p>
+                    </Card>
+                  ) : (
+                    filteredItems.map((item) => (
+                      <Card className="entry" key={item.id}>
+                        <div className="stack-xs">
+                          <div className="row-between">
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{
+                                fontWeight: 600,
+                                color: 'var(--text-primary)',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              {item.title}
+                            </a>
+                            {item.pinned ? <Badge tone="accent">Pinned</Badge> : null}
+                          </div>
+                          <div className="muted truncate">{item.url}</div>
+                          <ProductFields item={item} />
+                          {report.action(item)}
+                          <NotesEditor
+                            item={item}
+                            onSave={(notes) => void updateItem({ id: item.id, notes })}
+                          />
+                          <div className="row-between">
+                            <span className="muted">
+                              Updated {new Date(item.updatedAt).toLocaleString()}
+                            </span>
+                            <div className="row">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => void togglePin(item)}
+                              >
+                                {item.pinned ? 'Unpin' : 'Pin'}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                onClick={() => void removeItem(item.id)}
+                              >
+                                Delete
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      </Card>
+                    ))
+                  )}
+                </div>
+                <Card className="new-entry">
+                  <form className="stack-sm" onSubmit={(e) => void handleAddManualItem(e)}>
+                    <h2>
+                      <Icon name="plus" />
+                      Add a page
+                    </h2>
+                    <input
+                      className="input"
+                      aria-label="Page title"
+                      placeholder="Page title"
+                      value={newTitle}
+                      onChange={(e) => setNewTitle(e.target.value)}
+                    />
+                    <input
+                      className="input"
+                      aria-label="Page URL"
+                      placeholder="https://example.com"
+                      value={newUrl}
+                      onChange={(e) => setNewUrl(e.target.value)}
+                    />
                     <textarea
                       className="textarea"
-                      rows={2}
-                      value={item.notes}
-                      placeholder="Add notes..."
-                      onChange={(e) =>
-                        void updateItem({ id: item.id, notes: e.target.value })
-                      }
+                      rows={3}
+                      aria-label="Notes"
+                      placeholder="Optional notes"
+                      value={newNotes}
+                      onChange={(e) => setNewNotes(e.target.value)}
                     />
-                    <div className="row-between">
-                      <span className="muted">
-                        Updated {new Date(item.updatedAt).toLocaleString()}
-                      </span>
-                      <div className="row">
-                        <Button size="sm" variant="ghost" onClick={() => void togglePin(item)}>
-                          {item.pinned ? 'Unpin' : 'Pin'}
-                        </Button>
-                        <Button size="sm" variant="danger" onClick={() => void removeItem(item.id)}>
-                          Delete
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
+                    {formError ? <div role="alert">{formError}</div> : null}
+                    <Button type="submit" variant="primary">
+                      Save page
+                    </Button>
+                  </form>
                 </Card>
-              ))
-            )}
-          </div>
-        </div>
-      ) : null}
+              </div>
+            </>
+          )
+        : null}
 
       {activeTab === 'settings' ? (
         <Card>
           <div className="stack-md">
-            <strong style={{ fontSize: 15 }}>Extension Settings</strong>
+            <h1>Extension settings</h1>
 
             <div className="grid-2">
               <label className="stack-xs">
@@ -226,14 +299,14 @@ export function App() {
                     if (parsed.success) void updateSettings({ theme: parsed.data });
                   }}
                 >
-                  <option value="system">System</option>
-                  <option value="light">Light</option>
+                  <option value="light">Light mint (default)</option>
+                  <option value="system">Adaptive mint</option>
                   <option value="dark">Dark</option>
                 </select>
               </label>
 
               <label className="stack-xs">
-                <span style={{ fontWeight: 500, fontSize: 13 }}>Preferred Surface</span>
+                <span style={{ fontWeight: 500, fontSize: 13 }}>Highlight in popup</span>
                 <select
                   className="select"
                   value={settings.preferredSurface}
@@ -243,7 +316,7 @@ export function App() {
                   }}
                 >
                   <option value="sidepanel">Side Panel</option>
-                  <option value="popup">Popup</option>
+                  <option value="popup">Neither shortcut</option>
                   <option value="dashboard">Dashboard</option>
                 </select>
               </label>
@@ -293,11 +366,12 @@ export function App() {
       {activeTab === 'diagnostics' ? (
         <Card>
           <div className="stack-md">
-            <strong style={{ fontSize: 15 }}>Cross-Browser Diagnostics</strong>
+            <h1>Cross-browser diagnostics</h1>
             <div className="row">
               <Badge tone="accent">Browser: {capabilities.browser}</Badge>
               <Badge tone={capabilities.supportsSidePanel ? 'success' : 'neutral'}>
-                Native Side Panel: {capabilities.supportsSidePanel ? 'Yes' : 'Tab Fallback (Safari)'}
+                Native Side Panel:{' '}
+                {capabilities.supportsSidePanel ? 'Yes' : 'Tab Fallback (Safari)'}
               </Badge>
               <Badge tone={capabilities.supportsSyncStorage ? 'success' : 'danger'}>
                 Sync Storage: {capabilities.supportsSyncStorage ? 'Available' : 'Unavailable'}

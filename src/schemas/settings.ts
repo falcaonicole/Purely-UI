@@ -5,7 +5,7 @@ export const PreferredSurfaceSchema = z.enum(['popup', 'sidepanel', 'dashboard']
 
 export const ExtensionSettingsSchema = z.object({
   schemaVersion: z.literal(1).default(1),
-  theme: ThemeModeSchema.default('system'),
+  theme: ThemeModeSchema.default('light'),
   autoCaptureMetadata: z.boolean().default(true),
   showPageBadge: z.boolean().default(false),
   preferredSurface: PreferredSurfaceSchema.default('sidepanel'),

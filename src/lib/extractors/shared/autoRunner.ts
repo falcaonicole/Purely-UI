@@ -34,8 +34,14 @@ export interface SpaProductAutoExtractorOptions<TResult> {
  * Reusable controller for automatic product extraction across initial page loads
  * and SPA client-side route transitions, aborting stale in-flight runs.
  */
-export class SpaProductAutoExtractor<TResult> {
+export class SpaProductAutoExtractor<TResult extends { ok: boolean }> {
   private activeController: AbortController | null = null;
+  private previousDom: {
+    productId: string;
+    heading: Element | null;
+    text: string;
+    trigger: HTMLElement | null;
+  } | null = null;
   private lastHandledKey: string | null = null;
   private readonly logger: ReturnType<typeof createLogger>;
   private readonly parseUrl: SpaProductAutoExtractorOptions<TResult>['parseUrl'];
@@ -52,7 +58,8 @@ export class SpaProductAutoExtractor<TResult> {
     this.findTriggerElement = options.findTriggerElement;
     this.getRoot =
       options.getRoot ??
-      (() => (typeof document !== 'undefined' ? (document.body ?? document.documentElement) : null));
+      (() =>
+        typeof document !== 'undefined' ? (document.body ?? document.documentElement) : null);
     this.timeoutMs = options.timeoutMs ?? 10000;
     this.onResult = options.onResult;
   }
@@ -64,33 +71,33 @@ export class SpaProductAutoExtractor<TResult> {
     }
   }
 
-  private async waitForSpaDomTransition(root: Element, signal: AbortSignal): Promise<void> {
-    const prevHeading = root.querySelector('h1');
-    const prevHeadingText = getReadableText(prevHeading);
-    const prevTrigger = this.findTriggerElement?.(root) ?? null;
+  private snapshot(root: Element, productId: string) {
+    const heading = root.querySelector('h1');
+    return {
+      productId,
+      heading,
+      text: getReadableText(heading),
+      trigger: this.findTriggerElement?.(root) ?? null,
+    };
+  }
 
-    if (!prevHeading && !prevTrigger) {
-      return;
-    }
-
-    await waitForDomCondition(
+  private async waitForSwap(root: Element, signal: AbortSignal): Promise<boolean> {
+    // Compare with the previous run. The DOM may already have swapped by the time
+    // the location event fires. Never label unchanged content with a new product ID.
+    const previous = this.previousDom;
+    if (!previous || (!previous.heading && !previous.trigger)) return true;
+    const result = await waitForDomCondition(
       () => {
-        if (prevHeading && !prevHeading.isConnected) return true;
-        if (prevTrigger && !prevTrigger.isConnected) return true;
-        if (prevHeading && prevHeadingText) {
-          const currentHeadingText = getReadableText(root.querySelector('h1'));
-          if (currentHeadingText && currentHeadingText !== prevHeadingText) {
-            return true;
-          }
-        }
-        return false;
+        if (previous.heading && !root.contains(previous.heading)) return true;
+        if (previous.trigger && !root.contains(previous.trigger)) return true;
+        const heading = root.querySelector('h1');
+        return (
+          !!heading && (heading !== previous.heading || getReadableText(heading) !== previous.text)
+        );
       },
-      {
-        root,
-        timeoutMs: Math.min(this.timeoutMs, 3000),
-        signal,
-      },
+      { root, timeoutMs: this.timeoutMs, signal },
     );
+    return result.status === 'matched';
   }
 
   async handleUrlChange(
@@ -98,77 +105,54 @@ export class SpaProductAutoExtractor<TResult> {
     prevUrl?: string,
     options: { force?: boolean } = {},
   ): Promise<TResult | null> {
-    const nextInfo = this.parseUrl(nextUrl);
-    if (!nextInfo) {
-      if (this.lastHandledKey !== null) {
-        this.logger.debug('Navigated away from product page', { nextUrl });
-      }
-      this.cancelInFlight();
-      this.lastHandledKey = null;
+    const info = this.parseUrl(nextUrl);
+    if (!info) {
+      this.dispose();
       return null;
     }
-
-    const dedupeKey = `${nextInfo.productId}:${nextInfo.productSlug}`;
-    if (!options.force && this.lastHandledKey === dedupeKey) {
-      this.logger.debug('Skipping duplicate auto-extraction for current product', {
-        productId: nextInfo.productId,
-      });
-      return null;
-    }
-
+    const key = info.productId;
+    if (!options.force && this.lastHandledKey === key) return null;
     this.cancelInFlight();
     const controller = new AbortController();
     this.activeController = controller;
-    this.lastHandledKey = dedupeKey;
-
-    const root = this.getRoot();
-    if (!root) {
-      this.logger.warn('Cannot auto-extract product: document root unavailable');
-      return null;
-    }
-
-    const prevInfo = prevUrl ? this.parseUrl(prevUrl) : null;
-    if (prevInfo && prevInfo.productId !== nextInfo.productId) {
-      this.logger.info('Detected SPA transition between products; waiting for DOM swap', {
-        fromProductId: prevInfo.productId,
-        toProductId: nextInfo.productId,
+    this.lastHandledKey = key;
+    let completed = false;
+    try {
+      const root = this.getRoot();
+      if (!root) return null;
+      const previous = this.previousDom ?? (prevUrl && this.parseUrl(prevUrl));
+      if (
+        previous &&
+        previous.productId !== key &&
+        !(await this.waitForSwap(root, controller.signal))
+      ) {
+        this.logger.warn('Skipped extraction because the product DOM did not change');
+        return null;
+      }
+      if (controller.signal.aborted) return null;
+      this.previousDom = this.snapshot(root, key);
+      const result = await this.extractor({
+        url: info.url,
+        root,
+        timeoutMs: this.timeoutMs,
+        signal: controller.signal,
       });
-      await this.waitForSpaDomTransition(root, controller.signal);
+      if (controller.signal.aborted) return null;
+      this.previousDom = this.snapshot(root, key);
+      await this.onResult?.(result);
+      completed = result.ok;
+      return result;
+    } finally {
+      if (this.activeController === controller) {
+        this.activeController = null;
+        if (!completed) this.lastHandledKey = null;
+      }
     }
-
-    if (controller.signal.aborted) {
-      return null;
-    }
-
-    this.logger.info('Auto-extracting product page', {
-      productId: nextInfo.productId,
-      url: nextInfo.url,
-    });
-
-    const result = await this.extractor({
-      url: nextInfo.url,
-      root,
-      timeoutMs: this.timeoutMs,
-      signal: controller.signal,
-    });
-
-    if (controller.signal.aborted) {
-      this.logger.debug('Discarded stale auto-extraction result after navigation', {
-        productId: nextInfo.productId,
-      });
-      return null;
-    }
-
-    if (this.activeController === controller) {
-      this.activeController = null;
-    }
-
-    await this.onResult?.(result);
-    return result;
   }
 
   dispose(): void {
     this.cancelInFlight();
     this.lastHandledKey = null;
+    this.previousDom = null;
   }
 }

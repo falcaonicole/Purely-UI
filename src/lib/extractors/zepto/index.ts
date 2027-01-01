@@ -78,14 +78,13 @@ export async function extractZeptoProduct(
   const warnings: string[] = [];
 
   try {
-    const targetUrl =
-      options.url ?? (typeof window !== 'undefined' ? window.location.href : '');
+    const targetUrl = options.url ?? (typeof window !== 'undefined' ? window.location.href : '');
 
-    logger.info('Starting Zepto product extraction', { targetUrl });
+    logger.info('Starting Zepto product extraction');
 
     const urlInfo = parseZeptoProductUrl(targetUrl);
     if (!urlInfo) {
-      logger.warn('URL is not a Zepto product page', { targetUrl });
+      logger.warn('URL is not a Zepto product page');
       return buildFailure(
         'INVALID_URL',
         'URL does not match https://www.zepto.com/pn/{product-slug}/pvid/{product-uuid}',
@@ -93,11 +92,6 @@ export async function extractZeptoProduct(
         { url: targetUrl },
       );
     }
-
-    logger.info('Detected Zepto product URL', {
-      productId: urlInfo.productId,
-      productSlug: urlInfo.productSlug,
-    });
 
     const root =
       options.root ??
@@ -164,14 +158,11 @@ export async function extractZeptoProduct(
       const infoExcludes = sectionResult.informationHeading
         ? [sectionResult.informationHeading]
         : [];
-      const parsedInformation = parseZeptoHighlightsContainer(
-        sectionResult.informationContainer,
-        {
-          excludeElements: infoExcludes,
-          duplicateStrategy: options.duplicateStrategy,
-          logResults: true,
-        },
-      );
+      const parsedInformation = parseZeptoHighlightsContainer(sectionResult.informationContainer, {
+        excludeElements: infoExcludes,
+        duplicateStrategy: options.duplicateStrategy,
+        logResults: true,
+      });
       informationAttributes = parsedInformation.attributes;
       warnings.push(...parsedInformation.warnings);
     }
@@ -222,7 +213,6 @@ export async function extractZeptoProduct(
     const durationMs = Math.max(0, Date.now() - startedAt);
     logger.info('Extracted Zepto product details', {
       productId: urlInfo.productId,
-      productTitle: payloadValidation.data.productTitle,
       highlightsCount,
       informationCount,
       pairCount,
@@ -230,21 +220,6 @@ export async function extractZeptoProduct(
       expandedSection: sectionResult.expandedSection,
       alreadyExpanded: sectionResult.alreadyExpanded,
     });
-    logger.info(
-      'Extracted Zepto product JSON:\n' +
-        JSON.stringify(
-          {
-            productName: payloadValidation.data.productTitle,
-            ...payloadValidation.data.attributes,
-          },
-          null,
-          2,
-        ),
-    );
-    logger.debug(
-      'Full Zepto payload JSON:\n' + JSON.stringify(payloadValidation.data, null, 2),
-    );
-
     return {
       ok: true,
       data: payloadValidation.data,

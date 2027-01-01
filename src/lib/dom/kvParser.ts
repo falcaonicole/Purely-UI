@@ -1,4 +1,9 @@
-import { getReadableText, isElementVisible, normalizeAttributeKey, normalizeText } from '@/lib/dom/text';
+import {
+  getReadableText,
+  isElementVisible,
+  normalizeAttributeKey,
+  normalizeText,
+} from '@/lib/dom/text';
 import { createLogger } from '@/lib/logger';
 
 export type DuplicateKeyStrategy = 'suffix' | 'first' | 'last' | 'join';
@@ -47,9 +52,7 @@ function getVisibleElements(el: Element, excludedSet: Set<Element>): Element[] {
 }
 
 function getVisibleContentChildren(el: Element, excludedSet: Set<Element>): Element[] {
-  return getVisibleElements(el, excludedSet).filter(
-    (child) => getReadableText(child).length > 0,
-  );
+  return getVisibleElements(el, excludedSet).filter((child) => getReadableText(child).length > 0);
 }
 
 function extractValueText(valueEl: Element, formatListValues: boolean): string {
@@ -128,13 +131,7 @@ function extractSemanticPairs(
       if (tag === 'DT') {
         currentTerm = child;
       } else if (tag === 'DD' && currentTerm) {
-        const pair = extractPairText(
-          currentTerm,
-          child,
-          warnings,
-          ignoredTitles,
-          formatListValues,
-        );
+        const pair = extractPairText(currentTerm, child, warnings, ignoredTitles, formatListValues);
         if (pair) pairs.push(pair);
         currentTerm = null;
       }
@@ -148,13 +145,7 @@ function extractSemanticPairs(
       return tag === 'TH' || tag === 'TD';
     });
     if (cells.length === 2 && cells[0] && cells[1]) {
-      const pair = extractPairText(
-        cells[0],
-        cells[1],
-        warnings,
-        ignoredTitles,
-        formatListValues,
-      );
+      const pair = extractPairText(cells[0], cells[1], warnings, ignoredTitles, formatListValues);
       if (pair) pairs.push(pair);
     }
   }
@@ -253,9 +244,7 @@ function extractSequentialSiblingPairs(
     const children = getVisibleContentChildren(el, excludedSet);
     if (children.length < 4 || children.length % 2 !== 0) continue;
 
-    const leafChildren = children.every(
-      (child) => !containsNestedRowPairs(child, excludedSet),
-    );
+    const leafChildren = children.every((child) => !containsNestedRowPairs(child, excludedSet));
     if (!leafChildren) continue;
 
     const pairs: RawAttributePair[] = [];
@@ -280,7 +269,7 @@ function buildAttributesRecord(
   strategy: DuplicateKeyStrategy,
   warnings: string[],
 ): Record<string, string> {
-  const attributes: Record<string, string> = {};
+  const attributes: Record<string, string> = Object.create(null);
 
   for (const { title, value } of pairs) {
     const existing = attributes[title];
@@ -398,7 +387,7 @@ export function parseKeyValueContainer(
     });
 
     if (warnings.length > 0) {
-      logger.warn('Parser warnings encountered', warnings);
+      logger.warn('Parser warning count', warnings.length);
     }
   }
 

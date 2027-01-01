@@ -1,7 +1,8 @@
 import { defineConfig } from 'wxt';
+import { resolveApiBaseUrl } from './src/lib/apiBaseUrl';
 
 /**
- * WXT configuration for Chrome (MV3) and Safari (MV3 / Safari Web Extension).
+ * WXT configuration for Chrome (MV3) and Safari (MV2).
  * @see https://wxt.dev/api/config.html
  */
 export default defineConfig({
@@ -12,20 +13,21 @@ export default defineConfig({
     const isSafari = browser === 'safari';
 
     // Base permissions supported by both Chrome and Safari
-    const permissions = ['storage', 'activeTab', 'tabs'];
+    const permissions = ['storage', 'activeTab', 'tabs', 'alarms'];
+    const api = new URL(resolveApiBaseUrl(process.env.VITE_API_BASE_URL));
 
     // Chrome supports the native Side Panel API; Safari does not support `sidePanel`
     if (!isSafari) {
-      permissions.push('sidePanel');
+      permissions.push('sidePanel', 'scripting');
     }
 
     return {
       name: '__MSG_extName__',
-      short_name: 'Purely UI',
+      short_name: 'yoursPurely',
       description: '__MSG_extDescription__',
       default_locale: 'en',
       permissions,
-      host_permissions: ['https://*/*', 'http://*/*'],
+      host_permissions: [`${api.protocol}//${api.hostname}/*`],
       icons: {
         16: 'icon/16.png',
         32: 'icon/32.png',
@@ -34,7 +36,7 @@ export default defineConfig({
         128: 'icon/128.png',
       },
       action: {
-        default_title: 'Purely UI',
+        default_title: 'yoursPurely',
         default_icon: {
           16: 'icon/16.png',
           32: 'icon/32.png',

@@ -1,5 +1,10 @@
 import { parseKeyValueContainer, type DuplicateKeyStrategy } from '@/lib/dom/kvParser';
-import { getReadableText, isElementVisible, normalizeAttributeKey, normalizeText } from '@/lib/dom/text';
+import {
+  getReadableText,
+  isElementVisible,
+  normalizeAttributeKey,
+  normalizeText,
+} from '@/lib/dom/text';
 import { createLogger } from '@/lib/logger';
 import type { AmazonProductAttributes } from '@/schemas/amazon';
 
@@ -124,7 +129,10 @@ function extractDetailBulletsPairs(
     const cleanedKeyText = cleanAmazonText(rawKey);
     if (!fullText.startsWith(cleanedKeyText)) continue;
 
-    const remainder = fullText.slice(cleanedKeyText.length).replace(/^[\s:]+/, '').trim();
+    const remainder = fullText
+      .slice(cleanedKeyText.length)
+      .replace(/^[\s:]+/, '')
+      .trim();
     if (remainder && recordAttributePair(attributes, rawKey, remainder, strategy, warnings)) {
       count += 1;
     }
@@ -141,7 +149,7 @@ export function parseAmazonItemDetails(
   containers: Element[],
   options: { duplicateStrategy?: DuplicateKeyStrategy; excludeElements?: Element[] } = {},
 ): { attributes: AmazonProductAttributes; warnings: string[] } {
-  const attributes: AmazonProductAttributes = {};
+  const attributes: AmazonProductAttributes = Object.create(null);
   const warnings: string[] = [];
   const strategy = options.duplicateStrategy ?? 'suffix';
   const excludeElements = options.excludeElements ?? [];
@@ -162,7 +170,10 @@ export function parseAmazonItemDetails(
     }
 
     // Fallback/supplement for Amazon `#detailBullets_feature_div` inline-text bullets
-    if (container.id.includes('detailBullets') || container.querySelector('.a-list-item .a-text-bold')) {
+    if (
+      container.id.includes('detailBullets') ||
+      container.querySelector('.a-list-item .a-text-bold')
+    ) {
       extractDetailBulletsPairs(container, attributes, strategy, warnings);
     }
   }
@@ -186,37 +197,6 @@ function isHeadingElement(el: Element): boolean {
   return false;
 }
 
-function collectBlockParagraphs(container: Element): string[] {
-  const paragraphs: string[] = [];
-  const blockNodes = Array.from(container.querySelectorAll('p, li'));
-
-  if (blockNodes.length > 0) {
-    for (const node of blockNodes) {
-      if (!isElementVisible(node)) continue;
-      // Avoid double-reading nested <p> inside <li>
-      if (node.tagName === 'P' && node.closest('li')) continue;
-      const text = cleanAmazonText(getReadableText(node));
-      if (text) paragraphs.push(text);
-    }
-    return paragraphs;
-  }
-
-  // Fallback for div/text-node content without <p> tags
-  for (const child of Array.from(container.childNodes)) {
-    if (child.nodeType === Node.ELEMENT_NODE) {
-      const el = child as Element;
-      if (!isElementVisible(el) || /^H[1-6]$/.test(el.tagName)) continue;
-      const text = cleanAmazonText(getReadableText(el));
-      if (text) paragraphs.push(text);
-    } else if (child.nodeType === Node.TEXT_NODE) {
-      const text = cleanAmazonText(child.textContent ?? '');
-      if (text) paragraphs.push(text);
-    }
-  }
-
-  return paragraphs;
-}
-
 /**
  * Parses `#important-information` blocks (`<h4>Heading:</h4>` followed by one or more `<p>` paragraphs).
  */
@@ -224,7 +204,7 @@ export function parseAmazonImportantInformation(
   container: Element,
   options: { duplicateStrategy?: DuplicateKeyStrategy } = {},
 ): { attributes: AmazonProductAttributes; warnings: string[] } {
-  const attributes: AmazonProductAttributes = {};
+  const attributes: AmazonProductAttributes = Object.create(null);
   const warnings: string[] = [];
   const strategy = options.duplicateStrategy ?? 'suffix';
 
@@ -232,95 +212,44 @@ export function parseAmazonImportantInformation(
     return { attributes, warnings };
   }
 
-  // Strategy 1: Sub-blocks (`div.a-section`, `div.content`, or direct child divs) each owning one heading
-  const subSections = Array.from(container.children).filter(
-    (child) =>
-      isElementVisible(child) &&
-      !/^H[1-2]$/i.test(child.tagName) &&
-      child.querySelector('h3, h4, h5, h6') !== null,
-  );
-
-  for (const section of subSections) {
-    const headings = Array.from(section.querySelectorAll('h3, h4, h5, h6')).filter(isElementVisible);
-
-    if (headings.length === 1 && headings[0]) {
-      const key = cleanAmazonKey(getReadableText(headings[0]));
-      const paragraphs = collectBlockParagraphs(section);
-      const value = paragraphs.join('\n');
-
-      if (!key && value) {
-        warnings.push('Important Information block missing heading');
-        continue;
-      }
-      if (key && !value) {
-        warnings.push(`Important Information field "${key}" has empty content`);
-        continue;
-      }
-      if (key && value) {
-        recordAttributePair(attributes, key, value, strategy, warnings, true);
-      }
-      continue;
+  // Walk heading and value blocks in document order, including nested wrappers.
+  let key = '';
+  let paragraphs: string[] = [];
+  function flush() {
+    if (key && paragraphs.length) {
+      recordAttributePair(attributes, key, paragraphs.join('\n'), strategy, warnings, true);
+    } else if (key) {
+      warnings.push(`Important Information field "${key}" has empty content`);
     }
-
-    // Multiple headings sequentially inside one `.a-section.content` block
-    if (headings.length > 1) {
-      let currentKey: string | null = null;
-      let buffer: string[] = [];
-
-      const flush = () => {
-        if (currentKey && buffer.length > 0) {
-          recordAttributePair(attributes, currentKey, buffer.join('\n'), strategy, warnings, true);
-        } else if (currentKey) {
-          warnings.push(`Important Information field "${currentKey}" has empty content`);
-        }
-        currentKey = null;
-        buffer = [];
-      };
-
-      for (const child of Array.from(section.children)) {
-        if (!isElementVisible(child)) continue;
-        if (isHeadingElement(child)) {
+    key = '';
+    paragraphs = [];
+  }
+  function visit(parent: Element) {
+    for (const node of Array.from(parent.childNodes)) {
+      if (node instanceof Element) {
+        if (!isElementVisible(node)) continue;
+        if (/^H[1-2]$/.test(node.tagName)) {
           flush();
-          currentKey = cleanAmazonKey(getReadableText(child));
-        } else if (currentKey) {
-          const text = cleanAmazonText(getReadableText(child));
-          if (text) buffer.push(text);
+          continue;
+        }
+        if (isHeadingElement(node)) {
+          flush();
+          key = cleanAmazonKey(getReadableText(node));
+          continue;
+        }
+        if (node.querySelector('h1,h2,h3,h4,h5,h6,p,li,b,strong,.a-text-bold')) {
+          visit(node);
+          continue;
         }
       }
-      flush();
-    }
-  }
-
-  // Strategy 2: Flat sequential headings + paragraphs directly inside `#important-information`
-  if (Object.keys(attributes).length === 0) {
-    let currentKey: string | null = null;
-    let buffer: string[] = [];
-
-    const flush = () => {
-      if (currentKey && buffer.length > 0) {
-        recordAttributePair(attributes, currentKey, buffer.join('\n'), strategy, warnings, true);
-      }
-      currentKey = null;
-      buffer = [];
-    };
-
-    for (const child of Array.from(container.children)) {
-      if (!isElementVisible(child) || /^H[1-2]$/i.test(child.tagName)) continue;
-      if (isHeadingElement(child)) {
-        flush();
-        currentKey = cleanAmazonKey(getReadableText(child));
-      } else if (currentKey) {
-        const paragraphs = collectBlockParagraphs(child);
-        if (paragraphs.length > 0) {
-          buffer.push(...paragraphs);
-        } else {
-          const text = cleanAmazonText(getReadableText(child));
-          if (text) buffer.push(text);
-        }
+      if (key) {
+        const text = cleanAmazonText(getReadableText(node));
+        if (text) paragraphs.push(text);
       }
     }
-    flush();
   }
+  visit(container);
+  flush();
 
   logger.info('Parsed Amazon Important Information', {
     attributeCount: Object.keys(attributes).length,
